@@ -68,6 +68,8 @@ const save = () => { if (!saveT) saveT = setTimeout(writeNow, 150); };
 const flush = () => { if (saveT) { clearTimeout(saveT); writeNow(); } };
 process.on('SIGINT', () => { flush(); process.exit(0); });
 process.on('SIGTERM', () => { flush(); process.exit(0); });
+// 검은 창의 X 버튼(SIGHUP)·Ctrl+Break: 마지막 변경까지 저장하고 종료
+for (const sig of ['SIGHUP', 'SIGBREAK']) try { process.on(sig, () => { flush(); process.exit(0); }); } catch (_) {}
 const backup = () => {
   if (!S.people.length) return;
   const ts = new Date().toISOString().replace(/[:.]/g, '-');
@@ -164,6 +166,9 @@ const pickOpp = t => {
 };
 
 const register = a => {
+  /* 같은 휴대폰이 보낸 같은 등록 요청(응답이 끊겨 다시 보낸 것)이면 새로 만들지 않고 그대로 돌려줌 */
+  const rid = /^[0-9a-f]{32}$/.test(String(a.rid || '')) ? String(a.rid) : null;
+  if (rid) { const ex = S.people.find(p => p.rid === rid); if (ex) return { token: ex.token, id: ex.id }; }
   if (S.phase !== 0) err('등록이 마감되었습니다');
   if (S.people.length >= S.settings.cap) err('정원이 찼습니다');
   const ch = +a.ch;
@@ -182,7 +187,7 @@ const register = a => {
     if (!dn) err('댄서네임을 입력하세요');
     if (S.people.some(p => p.dn === dn)) err('이미 쓰는 댄서네임입니다');
   }
-  const p = { id: S.nextId++, name, dn, ch, sv, manual, gn, token: crypto.randomBytes(12).toString('hex'), at: Date.now() };
+  const p = { id: S.nextId++, name, dn, ch, sv, manual, gn, token: crypto.randomBytes(12).toString('hex'), at: Date.now(), ...(rid ? { rid } : {}) };
   if (S.pre) { const r = sv != null ? S.roster[sv] : null; Object.assign(p, r && r.grp != null ? { grp: r.grp, no: r.no, ht: r.ht } : walkIn()); }
   S.people.push(p); renumber(); S.lastNew = p.id;
   return { token: p.token, id: p.id };
@@ -282,11 +287,23 @@ const act = (a, ctx) => {
   const J = ji != null ? S.judges[ji] : null;
   switch (a.type) {
     case 'register': return register(a);
+    case 'regResume': { // 등록 응답을 못 받고 새로고침한 휴대폰: 그 등록 열쇠로 등록된 사람이 있으면 내 화면으로
+      const rid = String(a.rid || ''); const p = /^[0-9a-f]{32}$/.test(rid) && S.people.find(x => x.rid === rid);
+      return p ? { token: p.token } : {};
+    }
     case 'judgeLogin': { const k = judgeIdx(clean(a.code), ctx.req); if (k === -2) err('코드를 여러 번 틀렸습니다. 10분 뒤에 다시 하세요'); if (k < 0) err('코드가 맞지 않습니다'); return { ji: k }; }
     case 'score': {
       need(J); if (S.phase !== 1) err('지금은 채점할 수 없습니다'); if (J.submitted) err('이미 제출했습니다');
       const id = +a.id; if (!group(ji).includes(id)) err('배정된 참가자가 아닙니다');
       if (a.v == null) delete J.scores[id]; else { const v = +a.v; if (!R.validScore(v, S.settings)) err('점수 범위를 벗어났습니다'); J.scores[id] = v; }
+      return;
+    }
+    case 'scores': { // 여러 점수를 한 번에 (휴대폰에 쌓인 점수를 순서대로)
+      need(J); if (S.phase !== 1) err('지금은 채점할 수 없습니다'); if (J.submitted) err('이미 제출했습니다');
+      if (!Array.isArray(a.list) || a.list.length > 200) err('점수 형식이 맞지 않습니다');
+      const ids = group(ji);
+      const list = a.list.map(x => { const id = +(x && x[0]), v = x && x[1] != null ? +x[1] : null; if (!ids.includes(id)) err('배정된 참가자가 아닙니다'); if (v != null && !R.validScore(v, S.settings)) err('점수 범위를 벗어났습니다'); return [id, v]; });
+      list.forEach(([id, v]) => { if (v == null) delete J.scores[id]; else J.scores[id] = v; });
       return;
     }
     case 'tieMove': {
@@ -298,10 +315,10 @@ const act = (a, ctx) => {
     }
     case 'tieOk': { need(J); if (S.phase !== 1 || J.submitted) err('지금은 바꿀 수 없습니다'); if (!J.tieOk.includes(String(a.key))) J.tieOk.push(String(a.key)); return; }
     case 'submit': need(J); if (S.phase !== 1 || J.submitted) err('지금은 제출할 수 없습니다'); submitJudge(ji); return;
-    case 'unsubmit': need(admin); if (S.phase !== 1) err('예선 심사 단계에서만 됩니다'); { const j = S.judges[+a.j]; j.submitted = false; j.ranks = null; } return;
+    case 'unsubmit': need(admin); if (S.phase !== 1) err('예선 심사 단계에서만 됩니다'); { const j = S.judges[+a.j]; if (!j) err('없는 저지입니다'); j.submitted = false; j.ranks = null; } return;
     case 'teamName': {
       const t = admin && a.team != null ? +a.team : (me ? teamOf(me.id) : -1);
-      need(admin || isLeaderOf(me, t)); if (S.phase < 2 || S.phase > 3) err('지금은 팀 이름을 정할 수 없습니다');
+      need(admin || isLeaderOf(me, t)); if (S.phase < 2 || S.phase > 3) err('지금은 팀 이름을 정할 수 없습니다'); if (!S.teams[t]) err('없는 팀입니다');
       const v = clean(a.name, 12); if (!v) err('팀 이름을 입력하세요');
       if (S.teams.some((x, i) => i !== t && x.named && x.name === v)) err('다른 팀이 쓰는 이름입니다');
       S.teams[t].name = v; S.teams[t].named = true; return;
@@ -369,7 +386,7 @@ const view = c => {
   const out = {
     v: S.v, phase: S.phase, settings: { ...S.settings },
     roster: c.admin || (c.role === 'p' && !me && S.phase === 0) ? S.roster.map(({ grp, no, ht, ...r }) => (c.admin ? { ...r, grp, no, ht, used: used.has(r.i) } : { ...r, used: used.has(r.i) })) : [], // 명단은 관제와 등록 중인 휴대폰만
-    people: S.people.map(({ token, at, ...p }) => (c.admin ? { ...p, token } : p)),
+    people: S.people.map(({ token, at, rid, ...p }) => (c.admin ? { ...p, token } : p)),
     judges: S.judges.map((j, ji) => ({ name: j.name, title: j.title, line: j.line, img: j.img ? j.img.v : null, submitted: j.submitted, ranks: j.ranks, ...(c.role === 'p' ? {} : { n: Object.keys(j.scores).length }),
       ...(c.admin || c.ji === ji ? { scores: j.scores, order: j.order, tieOk: j.tieOk } : {}), ...(c.admin ? { code: j.code } : {}) })),
     teams: S.teams, slots: S.slots, dm: S.dm, res: S.res, lastNew: S.lastNew, flash: S.flash,
@@ -464,7 +481,7 @@ app.get('/api/poll', (req, res) => {
     c = mkClient(req, null); c.seq = 0; c.data = '';
     c.reply = () => { const w = c.wait; c.wait = null; clearTimeout(c.wt); try { w.json({ seq: c.seq, d: c.data }); } catch (_) {} };
     c.res = { write: s => { if (!s.startsWith('data: ')) return; c.seq++; c.data = s.slice(6).trim(); if (c.wait) c.reply(); } };
-    if (polls.size > 3000) polls.clear();
+    if (polls.size > 3000) for (const [k, o] of polls) if (!o.wait) { polls.delete(k); clients.delete(o); } // 비정상적으로 많으면 기다리는 중이 아닌 것부터 정리
     polls.set(key, c); c.seen = Date.now(); joined(c, req);
   }
   c.seen = Date.now();

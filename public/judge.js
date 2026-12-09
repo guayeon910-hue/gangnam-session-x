@@ -4,10 +4,42 @@ const QC = new URLSearchParams(location.search).get('code'); // 관제에서 「
 let code = QC || localStorage.getItem(JK) || '', jerr = '', TAB = 'score';
 const keep = c => { if (!QC) localStorage.setItem(JK, c); };
 
+/* 점수 보내기: 데이터(LTE) 접속에서는 요청 순서가 바뀌거나 끊길 수 있어서
+   - PEND: 아직 못 보낸 점수 (참가자 id → 점수, null은 지우기). 한 번에 모아 한 요청으로, 앞 요청이 끝난 뒤에만 다음을 보냄
+     → +를 빠르게 눌러도 마지막 점수가 남음. 연결이 끊기면 2초마다 다시 보내고, 새로고침해도 이 휴대폰에 남아 있다가 다시 보냄
+   - SENT: 보냈지만 서버 화면에 아직 안 나타난 점수. 그사이 늦게 온 옛 화면 때문에 점수가 잠깐 사라져 보이지 않게 유지 */
+const PEND = new Map(), SENT = new Map(); let sending = false, pendLoaded = false;
+const PK = () => 'gsx_pend_' + code;
+const savePend = () => { try { if (!code) return; if (PEND.size) localStorage.setItem(PK(), JSON.stringify([...PEND])); else localStorage.removeItem(PK()); } catch (_) {} };
+const loadPend = () => { try { JSON.parse(localStorage.getItem(PK()) || '[]').forEach(([id, v]) => { if (!PEND.has(id)) PEND.set(id, v); }); } catch (_) {} };
+const overlay = () => {
+  const j = S && S.ji != null && S.judges[S.ji]; if (!j || !j.scores) return; const now = Date.now();
+  SENT.forEach((x, id) => {
+    const cur = j.scores[id];
+    if ((x.v == null ? cur == null : cur === x.v) || now - x.at > 10000) SENT.delete(id); // 서버에 반영된 것이 보이면 끝
+    else if (x.v == null) delete j.scores[id]; else j.scores[id] = x.v;
+  });
+  PEND.forEach((v, id) => { if (v == null) delete j.scores[id]; else j.scores[id] = v; });
+};
+const flushScores = async () => {
+  if (sending) return; sending = true;
+  while (PEND.size) {
+    const list = [...PEND];
+    const x = await post('scores', { list });
+    if (x.net) { render(); await sleepMs(2000); continue; } // 연결 실패: 같은 점수를 다시 보냄 (서버는 같은 값을 다시 받아도 그대로)
+    list.forEach(([id, v]) => { if (PEND.get(id) === v) { PEND.delete(id); if (!x.err) SENT.set(id, { v, at: Date.now() }); } }); // 보내는 동안 또 바뀌었으면 새 점수를 이어서 보냄
+    if (x.err) { toast(x.err); list.forEach(([id]) => PEND.delete(id)); }
+    savePend();
+  }
+  sending = false; render();
+};
+
 const start = () => {
   Net.extra = code ? { c: code } : {};
   connect('role=j&c=' + encodeURIComponent(code), s => {
     setS(s);
+    if (s.ji != null && !pendLoaded) { pendLoaded = true; loadPend(); if (PEND.size) flushScores(); }
+    overlay();
     if (code && s.ji == null) { code = ''; if (!QC) localStorage.removeItem(JK); Net.extra = {}; jerr = '코드가 바뀌었거나 맞지 않습니다. 다시 입력하세요'; }
     render();
   });
@@ -56,7 +88,7 @@ const render = () => {
     h += `<div class="box">점수 ${st().scoreMin}~${st().scoreMax}점 (${st().scoreStep}점 단위) · 채점 <b>${done}/${N}</b><br><span class="small">점수 순으로 A조 ${cuts[0]}명 · B조 ${cuts[1] - cuts[0]}명 · C조 ${N - cuts[1]}명이 됩니다. A조가 리더입니다.</span></div>`;
     h += `<div class="jtabs"><button class="${TAB === 'score' ? 'on' : ''}" data-act="tab" data-t="score">채점</button><button class="${TAB === 'rank' ? 'on' : ''}" data-act="tab" data-t="rank">순위 · 조 확인</button></div>`;
     h += TAB === 'score' ? byHeat(list, scoreRow) : rankList(true);
-    const block = Rr.submitBlock(S, S.ji, j);
+    const block = PEND.size ? `점수 전송 중 ${PEND.size}건 · 연결되면 자동으로 보냅니다` : Rr.submitBlock(S, S.ji, j);
     h += `<div class="sticky-sub">${block ? `<div class="small" style="margin-bottom:6px;color:var(--or2)">${esc(block)}</div>` : ''}<button class="btn or full" data-act="jsubmit"${block ? ' disabled' : ''}>순위 제출</button></div>`;
     paint(pb, h); return;
   }
@@ -70,12 +102,12 @@ const render = () => {
 
 const setScore = (id, v) => {
   const j = J(); if (v == null) delete j.scores[id]; else j.scores[id] = v;
-  render(); send('score', { id, v });
+  PEND.set(id, v); savePend(); render(); flushScores();
 };
 
 document.addEventListener('click', async e => {
   const b = e.target.closest('[data-act]'); if (!b || b.disabled) return; const a = b.dataset.act, d = b.dataset;
-  if (a === 'jout') { if (QC) { window.close(); return; } code = ''; localStorage.removeItem(JK); jerr = ''; start(); return; }
+  if (a === 'jout') { if (PEND.size && !confirm(`아직 서버에 못 보낸 점수 ${PEND.size}건이 있습니다. 나가면 사라집니다. 나갈까요?`)) return; PEND.clear(); SENT.clear(); savePend(); pendLoaded = false; if (QC) { window.close(); return; } code = ''; localStorage.removeItem(JK); jerr = ''; start(); return; }
   if (a === 'tab') { TAB = d.t; render(); window.scrollTo(0, 0); return; }
   if (a === 'sc') { const id = +d.id, cur = J().scores[id]; setScore(id, cur == null ? mid() : snap(cur + (+d.d) * st().scoreStep)); return; }
   if (a === 'tm') { send('tieMove', { id: +d.id, dir: +d.d }); return; }

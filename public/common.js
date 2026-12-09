@@ -216,12 +216,22 @@ const toast = (msg, ok) => {
   t.className = 'toast' + (ok ? ' ok' : ''); t.textContent = msg; t.hidden = false;
   clearTimeout(t._h); t._h = setTimeout(() => { t.hidden = true; }, 2800);
 };
-const send = async (type, data = {}) => {
+/* 서버 요청. 결과: { j } 성공 · { err } 서버가 거절 · { net: true } 연결 실패(응답이 끊긴 경우 포함, 15초 제한)
+   데이터(LTE) 접속에서는 요청이 서버에 들어갔는데 응답만 끊기는 일이 있어서, 다시 보내도 안전한 요청만 자동으로 다시 보냄 */
+const post = async (type, data = {}) => {
+  const ac = new AbortController(); const tm = setTimeout(() => ac.abort(), 15000);
   try {
-    const r = await fetch('/api/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type, ...Net.extra, ...data }) });
-    const j = await r.json(); if (!r.ok) { toast(j.error || '오류가 났습니다'); return null; } return j;
-  } catch (e) { toast('서버에 연결할 수 없습니다'); return null; }
+    const r = await fetch('/api/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type, ...Net.extra, ...data }), signal: ac.signal });
+    const j = await r.json().catch(() => ({}));
+    return r.ok ? { j } : { err: j.error || '오류가 났습니다' };
+  } catch (e) { return { net: true }; }
+  finally { clearTimeout(tm); }
 };
+const send = async (type, data = {}) => {
+  const x = await post(type, data); if (x.j) return x.j;
+  toast(x.net ? '서버에 연결할 수 없습니다' : x.err); return null;
+};
+const sleepMs = ms => new Promise(f => setTimeout(f, ms));
 
 /* 다시 그려도 입력 중인 값·포커스·펼친 상태를 유지 (data-live 칸은 서버 값으로 갱신) */
 const paint = (el, html) => {

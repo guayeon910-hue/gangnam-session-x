@@ -4,6 +4,8 @@ let token = localStorage.getItem(TK) || '';
 { const u = new URL(location.href); const t = u.searchParams.get('t'); if (t) { token = t; localStorage.setItem(TK, token); history.replaceState(null, '', u.pathname); } }
 const RK = 'gsx_rk'; // 다른 브라우저에서 내 화면 되찾기 요청 중일 때의 요청 열쇠
 let rk = localStorage.getItem(RK) || '';
+const RIDK = 'gsx_rid'; // 등록 열쇠: 응답이 끊겨 다시 보내도 한 번만 등록되게 함 (등록이 끝나면 지움)
+const rhex = () => [...crypto.getRandomValues(new Uint8Array(16))].map(x => x.toString(16).padStart(2, '0')).join('');
 const newReg = () => ({ step: 'name', name: '', cands: [], pick: null, dn: '', manual: false, ch: null, err: '', found: [] });
 let REG = newReg(), busy = false, SPIN = 0; // SPIN: 등록 직후 배정 룰렛이 도는 동안
 
@@ -146,12 +148,18 @@ document.addEventListener('click', async e => {
   else if (a === 'rno') { REG = newReg(); REG.err = '명단 정보가 다르면 현장 접수처에 문의하세요'; }
   else if (a === 'rdone') {
     busy = true; render();
-    const j = await send('register', { sv: R.manual ? null : R.pick.i, name: R.name, dn: R.dn, ch: R.ch });
+    let rid = localStorage.getItem(RIDK); if (!rid) { rid = rhex(); localStorage.setItem(RIDK, rid); }
+    let x;
+    for (let k = 0; k < 3; k++) { // 연결이 끊기면 같은 등록 열쇠로 두 번 더 (이미 들어갔으면 서버가 그 등록을 돌려줌)
+      x = await post('register', { sv: R.manual ? null : R.pick.i, name: R.name, dn: R.dn, ch: R.ch, rid });
+      if (!x.net) break; await sleepMs(1500);
+    }
     busy = false;
-    if (j) { token = j.token; localStorage.setItem(TK, token); REG = newReg(); spin(); start(); return; }
+    if (x.j) { localStorage.removeItem(RIDK); token = x.j.token; localStorage.setItem(TK, token); REG = newReg(); spin(); start(); return; }
+    toast(x.net ? '서버에 연결할 수 없습니다. 연결을 확인하고 다시 눌러 주세요' : x.err);
   }
   else if (a === 'recReq') {
-    const key = [...crypto.getRandomValues(new Uint8Array(16))].map(x => x.toString(16).padStart(2, '0')).join('');
+    const key = rhex();
     if (await send('recoverReq', { id: +d.id, rk: key })) { rk = key; localStorage.setItem(RK, rk); REG = newReg(); start(); }
     return;
   }
@@ -192,3 +200,7 @@ document.addEventListener('submit', e => {
 });
 
 start();
+/* 등록 응답을 못 받은 채 새로고침했다면: 그 등록이 서버에 들어갔는지 확인해서 내 화면으로 */
+if (!token && localStorage.getItem(RIDK)) post('regResume', { rid: localStorage.getItem(RIDK) }).then(x => {
+  if (x.j && x.j.token && !token) { token = x.j.token; localStorage.setItem(TK, token); localStorage.removeItem(RIDK); REG = newReg(); start(); }
+});

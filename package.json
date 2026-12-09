@@ -1,6 +1,6 @@
 {
   "name": "gangnam-session-x",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "강남세션 X 대회 운영 시스템",
   "main": "server.js",
   "directories": {

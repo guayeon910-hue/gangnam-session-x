@@ -21,6 +21,7 @@ const PRE = args.includes('--pre'); // --pre : 전날 배정(저지·번호 미�
 const PORT = +opt('port', 3301);
 const BASE = `http://127.0.0.1:${PORT}`;
 const TUNNEL = args.includes('--tunnel'); // --tunnel : 가상 휴대폰이 실제 인터넷 주소(Cloudflare)로 접속
+const CHAOS = args.includes('--chaos'); // --chaos : 데이터 접속처럼 등록·점수 요청을 무작위로 늦추고(순서 뒤바뀜), 응답을 끊고, 전송을 실패시킴
 const POLL = args.includes('--poll'); // --poll : 인터넷 주소처럼 주기 확인 방식으로 접속 (터널 없이 시험)
 let PBASE = BASE; // 휴대폰이 접속하는 주소 (관제는 항상 노트북 안에서)
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'gsx-load-'));
@@ -32,7 +33,7 @@ const pick = a => a[Math.floor(Math.random() * a.length)];
 const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
 /* ---------- 결과 ---------- */
-const REPORT = { checks: [], serverErrors: [], latency: [] };
+const REPORT = { checks: [], serverErrors: [], latency: [], chaos: { delay: 0, lost: 0, fail: 0 } };
 const check = (ok, msg, detail) => { REPORT.checks.push({ ok: !!ok, msg }); console.log(`  ${ok ? '✓' : '✗'} ${msg}${!ok && detail ? '  — ' + detail : ''}`); return ok; };
 const section = t => console.log(`\n[${t}]`);
 const waitFor = async (fn, ms = 15000, label = '') => {
@@ -127,7 +128,14 @@ class Phone {
       fetch: (u, o) => {
         const isPoll = String(u).startsWith('/api/poll');
         if (isPoll && ph.hang) return new Promise(() => {}); // 화면이 꺼져 연결이 조용히 죽은 상태
-        return fetch(String(u).startsWith('http') ? u : PBASE + u, o).then(r => {
+        let lose = false, pre = Promise.resolve();
+        if (CHAOS && String(u) === '/api/action' && o && o.body && /"type":"(register|scores?)"/.test(o.body)) {
+          const n = ++REPORT.chaos.delay; pre = sleep(rnd(0, 400)); // 11번째마다 응답 끊김, 17번째마다 전송 실패 (매번 반드시 섞이게)
+          if (n % 17 === 5) { REPORT.chaos.fail++; return pre.then(() => { throw new TypeError('chaos: 전송 실패'); }); }
+          if (n % 11 === 3) { REPORT.chaos.lost++; lose = true; }
+        }
+        return pre.then(() => fetch(String(u).startsWith('http') ? u : PBASE + u, o)).then(r => {
+          if (lose) return r.text().then(() => { throw new TypeError('chaos: 응답 끊김'); }); // 서버는 처리했는데 휴대폰은 응답을 못 받음
           if (r.status >= 500) REPORT.serverErrors.push(`${ph.label} ${u} ${r.status}`);
           if (isPoll) r.clone().json().then(j => { if (j.d) { ph.log.msgs++; ph.log.bytes += Buffer.byteLength(j.d); } }, () => {});
           return r;
@@ -207,7 +215,8 @@ async function judgeFinish(jp) {
     const tms = jp.buttons('tm'); if (tms.length && Math.random() < 0.7) { const t = pick(tms); await jp.click('tm', { id: t.id, d: t.d }); await sleep(250); }
     await jp.click('tok', { key: jp.buttons('tok')[0].key }); ties++;
   }
-  await waitFor(() => jp.buttons('jsubmit').length > 0, 10000, '제출 버튼 활성');
+  await waitFor(() => jp.buttons('jsubmit').length > 0, 20000, '제출 버튼 활성');
+  jp.want = JSON.stringify(jp.S().judges[ji].scores); // 제출 직전 저지 화면의 점수 (서버에 이대로 남아야 함)
   await jp.click('jsubmit');
   await waitFor(() => jp.S().judges[ji].submitted, 10000, '제출 반영');
   return ties;
@@ -315,16 +324,16 @@ const makeRoster = n => {
   // 저지1은 절반 채점 후 휴대폰을 새로고침
   await Promise.all([judgeScore(J[0], groups[0], Math.floor(groups[0].length / 2)), judgeScore(J[1], groups[1], groups[1].length)]);
   {
-    const before = Object.keys((await adminState()).judges[0].scores).length;
-    const old = J[0]; old.close(); J[0] = new Phone('저지1', 'j', old.store);
+    const old = J[0]; const before = Object.keys(old.S().judges[0].scores).length; // 저지 화면에 보이던 점수 (아직 못 보낸 것 포함) old.close(); J[0] = new Phone('저지1', 'j', old.store);
     await waitFor(() => J[0].S() && J[0].S().ji === 0, 5000, '저지 새로고침');
-    check(Object.keys(J[0].S().judges[0].scores).length === before && before > 0, `저지1이 채점 도중 새로고침해도 다시 입장 없이 점수 ${before}개 유지`);
+    check(before > 0 && await tryWait(() => Object.keys(J[0].S().judges[0].scores).length === before, 5000), `저지1이 채점 도중 새로고침해도 다시 입장 없이 점수 ${before}개 유지`);
     await judgeScore(J[0], groups[0].slice(Math.floor(groups[0].length / 2)), groups[0].length);
   }
   // 채점 중 화면이 꺼졌다 켜진 참가자 (연결이 조용히 끊김)
   const sleeper = ph[Math.min(10, N - 1)]; sleeper.kill();
   const tiesFound = await Promise.all(J.map(j => judgeFinish(j)));
   check(true, `경계 동점 확정: 저지1 ${tiesFound[0]}번, 저지2 ${tiesFound[1]}번`);
+  { const AA = await adminState(); J.forEach((jp, k) => { const ji = jp.S().ji, srv = AA.judges[ji].scores, want = JSON.parse(jp.want || '{}'); const diff = Object.keys({ ...srv, ...want }).filter(id => srv[id] !== want[id]); check(!diff.length, `저지${k + 1} 화면에 마지막으로 보인 점수 = 서버에 저장된 점수 (${Object.keys(want).length}명)`, diff.slice(0, 5).map(id => `${id}: 화면 ${want[id]} · 서버 ${srv[id]}`).join(', ')); }); }
   await tryWait(() => ph.every(p => p === sleeper || p.S().phase === 2), 8000);
   A = await adminState();
   check(A.phase === 2, '두 저지 제출 → 팀 편성 자동 공개');
@@ -466,6 +475,10 @@ const makeRoster = n => {
   check(!REPORT.serverErrors.length, '서버 오류 없음', REPORT.serverErrors.slice(0, 3).join(' / '));
   const toasts = {}; ph.forEach(p => p.log.toasts.forEach(t => { toasts[t] = (toasts[t] || 0) + 1; }));
   console.log('  휴대폰에 뜬 안내 메시지:', Object.entries(toasts).map(([t, n]) => `"${t}" ${n}번`).join(', ') || '없음');
+  if (CHAOS) {
+    console.log(`  불안정한 연결 흉내: 등록·점수 요청 ${REPORT.chaos.delay}건 지연 · 응답 끊김 ${REPORT.chaos.lost}건 · 전송 실패 ${REPORT.chaos.fail}건`);
+    check(REPORT.chaos.lost > 0 && !toasts['이미 등록된 이름입니다'], '응답이 끊긴 등록도 다시 보내서 그대로 이어짐 (「이미 등록된 이름」 없음)');
+  }
   const msgs = all.reduce((s, p) => s + p.log.msgs, 0), bytes = all.reduce((s, p) => s + p.log.bytes, 0);
   const pBytes = ph.reduce((s, p) => s + p.log.bytes, 0) / ph.length;
   const lat = REPORT.latency.sort((a, b) => a - b);

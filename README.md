@@ -6,7 +6,7 @@ QR 등록 → 저지 2명 점수 심사 → 점수 순 A/B/C 팀 편성 → 리�
 
 ## 다운로드 (운영진용 · 설치 필요 없음)
 
-1. 오른쪽 **Releases**(또는 [최신 버전 받기](../../releases/latest))에서 `강남세션X.exe`와 `사용법.txt`를 받습니다.
+1. **[최신 버전 받기](https://github.com/guayeon910-hue/gangnam-session-x/releases/latest)** → Assets에서 `GangnamSessionX.exe`(프로그램)와 `GangnamSessionX-guide-ko.txt`(사용법)를 받습니다.
 2. exe를 아무 폴더에 두고 더블클릭하면 관제 화면이 브라우저로 열립니다. (Windows 64비트, 인터넷 연결 권장)
 3. 「Windows의 PC 보호」 파란 창이 뜨면 「추가 정보」 → 「실행」 (서명하지 않은 프로그램이라 뜨는 창입니다)
 

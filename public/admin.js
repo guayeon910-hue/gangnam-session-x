@@ -48,11 +48,11 @@ const tools = () => {
 
 /* ---------- 접속 주소 · 접속 점검 ---------- */
 let NC = null, ncBusy = false; // 와이파이 접속 점검 결과
-const TST = { off: '꺼짐', starting: '여는 중…', on: '켜짐', down: '바깥에서 접속 안 됨', error: '실패' };
+const TST = { off: '꺼짐', starting: '여는 중…', check: '확인 중…', on: '켜짐', down: '바깥에서 접속 안 됨', error: '실패' };
 const netState = () => {
   if (S.settings.net !== 'internet') return { cls: '', txt: '와이파이 주소만' };
   const t = S.tun || { st: 'off' };
-  return { cls: t.st === 'on' ? 'L' : t.st === 'starting' ? '' : 'warn', txt: `인터넷 주소 ${TST[t.st] || ''}` };
+  return { cls: t.st === 'on' ? 'L' : t.st === 'starting' || t.st === 'check' ? '' : 'warn', txt: `인터넷 주소 ${TST[t.st] || ''}` };
 };
 const ncView = () => {
   if (ncBusy) return '<p class="small">점검 중… (10초쯤 걸립니다)</p>';
@@ -78,6 +78,7 @@ const urlTool = url => {
   const inet = s.net === 'internet';
   let st = '';
   if (inet) st = t.st === 'on' ? '<div class="ncl ok">인터넷 주소가 열려 있습니다. 데이터(LTE·5G)든 아무 와이파이든 이 QR로 들어옵니다.</div>'
+    : t.st === 'check' ? '<div class="ncl">인터넷 주소를 받았습니다. 바깥에서 들어와지는지 확인하는 중입니다 (보통 1~2분). QR은 이미 새 주소라서 휴대폰으로 먼저 들어가 봐도 됩니다.</div>'
     : t.st === 'starting' ? `<div class="ncl">인터넷 주소를 여는 중입니다 (10~30초). 그동안 QR은 와이파이 주소입니다.${t.err ? ' ' + esc(t.err) : ''}</div>`
     : `<div class="ncl bad">${esc(t.err || '인터넷 주소가 꺼져 있습니다')}</div><p class="small">${t.url ? '' : '지금 QR은 와이파이 주소입니다 (같은 와이파이만 접속). '}노트북 인터넷을 확인하세요. 행사장 와이파이가 없으면 운영진 휴대폰 핫스팟에 노트북만 연결해도 됩니다.</p>`;
   return `<details class="tool" id="tUrl" open><summary>접속 주소 <span class="tag ${ns.cls}">${ns.txt}</span></summary>
@@ -85,7 +86,7 @@ const urlTool = url => {
     ${st}
     <label>참가자 (QR)</label><div class="url">${esc(url)}</div>
     <label>저지</label><div class="url">${esc(S.url)}/judge</div>
-    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><button class="btn" data-act="jqr">저지 접속 QR 보기</button>${inet && t.st !== 'starting' ? '<button class="btn" data-act="tunRe">새 주소로 다시 열기</button>' : ''}</div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><button class="btn" data-act="jqr">저지 접속 QR 보기</button>${inet && t.st !== 'starting' && t.st !== 'check' ? '<button class="btn" data-act="tunRe">새 주소로 다시 열기</button>' : ''}</div>
     <div class="box" style="margin-top:10px"><b>지금 연결된 휴대폰 ${c.net + c.lan}대</b> <span class="small">인터넷 ${c.net} · 와이파이 ${c.lan}</span>${c.net + c.lan ? '' : '<div class="small">휴대폰으로 QR을 찍어 들어오면 여기 숫자가 올라갑니다.</div>'}</div>
     <details id="tLan"${inet ? '' : ' open'}><summary class="small" style="margin-top:8px;cursor:pointer">와이파이 주소 · 접속 점검</summary>
       ${S.hosts.length > 1 ? `<label>사용할 네트워크</label><select id="hostSel" data-live>${S.hosts.map(x => `<option value="${x.address}"${S.lan.includes(x.address + ':') ? ' selected' : ''}>${esc(x.name)} · ${x.address}</option>`).join('')}</select>` : ''}

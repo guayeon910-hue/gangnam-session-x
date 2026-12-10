@@ -352,7 +352,7 @@ const makeRoster = n => {
   check(A.teams.every(t => t.m.slice(2).every(id => tierOf.get(id) === 'C')), '모든 팀 서브가 C조');
   const rk = new Map(o.map((x, k) => [x.id, k]));
   check(A.teams.every((t, i) => i === 0 || rk.get(t.m[0]) > rk.get(A.teams[i - 1].m[0])), '추첨 순서 = 리더 순위 순 (1등 팀부터)');
-  check(A.teams.every((t, i) => i === 0 || t.m.length < 2 || A.teams[i - 1].m.length < 2 || rk.get(t.m[1]) < rk.get(A.teams[i - 1].m[1])), '메인은 역순 배분 (강한 리더 ↔ 약한 메인)');
+  check(new Set(A.teams.flatMap(t => t.m)).size === N, '모든 사람이 정확히 한 팀 (리더마다 B·C 무작위 한 명씩)');
   const roleTag = { lead: 'A 리더', mid: 'B 메인', van: 'C 서브' };
   const bad = ph.filter(p => { const me = p.S().me; const ti = A.teams.findIndex(t => t.m.includes(me)); const role = R.roleAt(A.teams[ti].m.indexOf(me)); return !p.html().includes(roleTag[role]) || !p.html().includes('내 팀'); });
   check(!bad.length, '모든 참가자 휴대폰에 내 팀과 내 역할(A/B/C) 표시', bad.map(p => p.label).join(','));

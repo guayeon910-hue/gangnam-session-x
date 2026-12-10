@@ -215,7 +215,7 @@ document.addEventListener('click', async e => {
     if (S.phase === 0 && !confirm(`${S.people.length}명으로 등록을 마감하고 예선 심사를 시작할까요?\n${planText(S.people.length, S.settings.extra).replace(/<[^>]+>/g, '')}`)) return;
     send('next');
   }
-  else if (a === 'prev') { if (confirm(`「${Rr.PHASES[S.phase]}」 단계의 진행 내용을 지우고 이전 단계로 돌아갈까요?`)) send('prev'); }
+  else if (a === 'prev') { if (confirm(S.phase === 2 ? '예선 심사 단계로 돌아갈까요?\n점수가 그대로면 다시 「조 편성 공개」를 눌렀을 때 지금과 같은 팀·팀 이름이 그대로 나옵니다.\n점수를 고치려면 돌아간 뒤 그 저지의 「제출 취소」를 누르세요 (점수가 바뀌면 B·C는 새로 무작위로 뽑힙니다).' : `「${Rr.PHASES[S.phase]}」 단계의 진행 내용을 지우고 이전 단계로 돌아갈까요?`)) send('prev'); }
   else if (a === 'reset') { if (prompt('참가자·점수·팀·대진을 모두 지웁니다 (설정과 명단은 유지, 지우기 전 자동 백업).\n계속하려면 「초기화」를 입력하세요') === '초기화') send('reset'); }
   else if (a === 'auto') send('auto');
   else if (a === 'fs') window.open('/screen', 'gsx-screen', 'popup,width=1280,height=760');

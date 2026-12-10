@@ -58,7 +58,7 @@ const loadState = () => {
     try { fs.copyFileSync(FILE, keep); } catch (_) {}
     console.error(`\n  ※ 진행 기록(state.json)이 깨져 있습니다: ${e.message}\n     깨진 파일은 ${path.basename(keep)} 로 남겨 두었습니다.`);
     let list = [];
-    try { list = fs.readdirSync(DATA).filter(n => n === 'state.json.tmp' || /^backup-.*\.json$/.test(n)).map(n => path.join(DATA, n)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs); } catch (_) {}
+    try { list = fs.readdirSync(DATA).filter(n => n === 'state.json.tmp' || n === 'state.bak.json' || /^backup-.*\.json$/.test(n)).map(n => path.join(DATA, n)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs); } catch (_) {}
     for (const f of list) { try { const s = readState(f); console.error(`     가장 최근의 성한 기록 ${path.basename(f)} 으로 이어 갑니다.\n`); return s; } catch (_) {} }
     console.error('     이어 갈 성한 기록이 없어 처음 상태로 시작합니다.\n');
     return null;
@@ -72,7 +72,7 @@ if (!S) S = fresh();
 
 /* 저장은 요청과 분리: 실패해도 진행은 계속되고 잠시 뒤 다시 시도
    (Windows에서 백신·검색 색인이 파일을 잡고 있으면 rename이 가끔 막힘) */
-let saveT = null;
+let saveT = null, lastBak = 0;
 const writeNow = () => {
   saveT = null;
   const json = JSON.stringify(S);
@@ -81,6 +81,7 @@ const writeNow = () => {
     const tmp = FILE + '.tmp';
     fs.writeFileSync(tmp, json);
     try { fs.renameSync(tmp, FILE); } catch (_) { fs.writeFileSync(FILE, json); }
+    if (Date.now() - lastBak > 120000) { lastBak = Date.now(); try { fs.writeFileSync(path.join(DATA, 'state.bak.json'), json); } catch (_) {} } // 2분마다 한 벌 더 (기록이 깨져도 길어야 2분 전으로)
   } catch (e) { console.error('저장 실패, 1초 뒤 다시 시도:', e.message); saveT = setTimeout(writeNow, 1000); }
 };
 const save = () => { if (!saveT) saveT = setTimeout(writeNow, 150); };
@@ -159,13 +160,20 @@ const enterJudging = () => {
   S.judges.forEach((j, ji) => {
     const ids = group(ji);
     const keep = j.order.filter(id => ids.includes(id));
-    j.order = keep.concat(ids.filter(id => !keep.includes(id)));
+    j.order = keep.concat(shuffle(ids.filter(id => !keep.includes(id)))); // 같은 점수의 기본 순서는 무작위 (등록 순서가 유리하지 않게). 저지가 ▲▼로 바꿀 수 있음
     Object.keys(j.scores).forEach(k => { if (!ids.includes(+k)) delete j.scores[k]; });
     j.submitted = false; j.ranks = null; j.tieOk = [];
   });
 };
+const cryptoRnd = () => crypto.randomInt(2 ** 32) / 2 ** 32;
+const buildKey = () => JSON.stringify([S.settings.extra, S.judges.map(j => j.ranks)]);
 const makeTeams = () => {
-  S.teams = R.buildTeams(S.judges.map(j => j.ranks), S.settings.extra);
+  const L = S.lastBuild; delete S.lastBuild;
+  if (L && L.key === buildKey()) S.teams = L.teams; // 「이전」으로 왔다가 순위가 그대로면 같은 팀·이름 그대로 (다시 뽑지 않음)
+  else {
+    S.teams = R.buildTeams(S.judges.map(j => j.ranks), S.settings.extra, cryptoRnd); // 리더마다 B·C에서 무작위 한 명씩
+    if (L) S.teams.forEach(t => { const o = L.teams.find(x => x.named && x.m[0] === t.m[0]); if (o && !S.teams.some(x => x.name === o.name)) { t.name = o.name; t.named = true; } }); // 리더가 그대로면 정한 팀 이름 유지
+  }
   S.phase = 2;
 };
 const submitJudge = ji => {
@@ -290,7 +298,7 @@ const go = d => {
   if (S.phase === 0) err('첫 단계입니다');
   if (S.phase === 4) S.res = [];
   if (S.phase === 3) { S.slots = []; S.dm = null; }
-  if (S.phase === 2) S.teams = [];
+  if (S.phase === 2) { S.lastBuild = { key: buildKey(), teams: S.teams }; S.teams = []; }
   S.phase--;
 };
 

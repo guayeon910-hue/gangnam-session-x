@@ -34,6 +34,26 @@ test('팀 편성: 리더는 A조, 메인은 역순', () => {
   assert.deepStrictEqual(teams.map(t => t.m[2]), Array.from({ length: 16 }, (_, i) => 32 + i));
 });
 
+test('팀 편성(대회 방식): 리더마다 B·C에서 무작위 한 명씩', () => {
+  let seed = 1; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const seen = new Set();
+  for (const [N, mode] of [[48, 'four'], [47, 'four'], [50, 'four'], [47, 'two'], [46, 'two'], [7, 'two'], [6, 'four']]) {
+    const det = R.buildTeams(ranksFor(N), mode);
+    for (let r = 0; r < 30; r++) {
+      const teams = R.buildTeams(ranksFor(N), mode, rnd); const T = teams.length;
+      const pos = new Map(R.interleave(ranksFor(N)).map((x, k) => [x.id, k]));
+      assert.strictEqual(T, det.length, `${N} ${mode} 팀 수`);
+      assert.strictEqual(sizes(teams), sizes(det), `${N} ${mode} 팀 인원 분포`);
+      assert.deepStrictEqual(teams.map(t => t.m[0]), det.map(t => t.m[0]), '리더·팀 순서는 리더 순위 순 그대로');
+      assert.ok(teams.every(t => t.m.length < 2 || (pos.get(t.m[1]) >= T && pos.get(t.m[1]) < 2 * T)), '두 번째는 B조');
+      assert.ok(teams.every(t => t.m.slice(2).every(id => pos.get(id) >= 2 * T)), '나머지는 C조');
+      assert.deepStrictEqual(teams.flatMap(t => t.m).sort((a, b) => a - b), Array.from({ length: N }, (_, i) => i), '모든 사람이 정확히 한 팀');
+      if (N === 48) seen.add(JSON.stringify(teams.map(t => t.m)));
+    }
+  }
+  assert.ok(seen.size > 25, '뽑을 때마다 짝이 달라짐');
+});
+
 test('저지별 A/B 경계', () => {
   assert.deepStrictEqual(R.judgeCuts([24, 24], 16), [[8, 16], [8, 16]]);
   assert.deepStrictEqual(R.judgeCuts([24, 23], 15), [[8, 15], [7, 15]]);

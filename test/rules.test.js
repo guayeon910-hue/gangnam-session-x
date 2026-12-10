@@ -54,6 +54,13 @@ test('팀 편성(대회 방식): 리더마다 B·C에서 무작위 한 명씩', 
   assert.ok(seen.size > 25, '뽑을 때마다 짝이 달라짐');
 });
 
+test('터널 주소 읽기: 발급 실패 문구의 api 주소를 받은 주소로 착각하지 않음', () => {
+  const { pickUrl } = require('../lib/tunnel');
+  assert.strictEqual(pickUrl('INF Requesting new quick Tunnel on trycloudflare.com...\nfailed to request quick Tunnel: Post "https://api.trycloudflare.com/tunnel": context deadline exceeded'), '');
+  assert.strictEqual(pickUrl('INF |  Your quick Tunnel has been created! Visit it at (it may take some time to be reachable):  |\nINF |  https://brave-lion-river-cloud.trycloudflare.com  |'), 'https://brave-lion-river-cloud.trycloudflare.com');
+  assert.strictEqual(pickUrl('see https://api.trycloudflare.com/tunnel'), '');
+});
+
 test('저지별 A/B 경계', () => {
   assert.deepStrictEqual(R.judgeCuts([24, 24], 16), [[8, 16], [8, 16]]);
   assert.deepStrictEqual(R.judgeCuts([24, 23], 15), [[8, 15], [7, 15]]);

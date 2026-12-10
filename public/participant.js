@@ -194,6 +194,7 @@ document.addEventListener('submit', e => {
     const v = $(id === 'regDn' ? 'rDn2' : 'rDn').value.trim();
     if (!v) R.err = '댄서네임을 입력하세요';
     else if (S.people.some(p => p.dn === v)) { R.err = '이미 쓰는 댄서네임입니다'; R.found = S.people.filter(p => p.dn === v); }
+    else if (id === 'regMan' && S.roster.some(r => r.d === v && !r.used && !r.ab)) R.err = '명단에 있는 다른 참가자의 댄서네임입니다. 다른 이름을 쓰세요';
     else { R.dn = v; R.manual = id === 'regMan'; R.step = 'char'; R.err = ''; }
   }
   if (id === 'regFind') {

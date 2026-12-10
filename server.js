@@ -126,6 +126,7 @@ const preAssign = bal => {
 };
 const preClear = () => {
   if (S.phase !== 0) err('등록 단계에서만 바꿀 수 있습니다');
+  if (S.people.length) err('이미 등록한 사람이 있어 배정을 취소할 수 없습니다 (인쇄한 번호가 바뀝니다)');
   S.pre = false; S.roster.forEach(r => { delete r.grp; delete r.no; delete r.ht; r.ab = false; }); renumber();
 };
 /* 미리 배정한 상태에서 명단에 없는 현장 참가자: 사람이 적은 저지 쪽 맨 뒤 번호 */
@@ -211,12 +212,13 @@ const register = a => {
     if (r.ab) err('불참으로 처리된 이름입니다. 운영진에게 말해 주세요');
     if (S.people.some(p => p.sv === r.i)) err('이미 등록된 이름입니다');
     name = r.n; sv = r.i; gn = r.g; dn = clean(a.dn) || r.d || r.n;
-    if (clean(a.dn) && clean(a.dn) !== r.d && S.people.some(p => p.dn === dn)) err('이미 쓰는 댄서네임입니다');
+    if (S.people.some(p => p.dn === dn)) err(clean(a.dn) ? '이미 쓰는 댄서네임입니다' : `「${dn}」 댄서네임을 다른 참가자가 이미 쓰고 있습니다. 운영진에게 말해 주세요`); // 대진표에 같은 이름이 둘이 되지 않게
   } else {
     name = clean(a.name, 12); dn = clean(a.dn); manual = true;
     if (norm(name).length < 2) err('본명을 입력하세요');
     if (!dn) err('댄서네임을 입력하세요');
     if (S.people.some(p => p.dn === dn)) err('이미 쓰는 댄서네임입니다');
+    if (S.roster.some(r => r.d === dn && !r.ab && !S.people.some(p => p.sv === r.i))) err('명단에 있는 다른 참가자의 댄서네임입니다. 다른 이름을 쓰세요'); // 나중에 그 사람이 등록할 때 겹치지 않게
   }
   const p = { id: S.nextId++, name, dn, ch, sv, manual, gn, token: crypto.randomBytes(12).toString('hex'), at: Date.now(), ...(rid ? { rid } : {}) };
   if (S.pre) { const r = sv != null ? S.roster[sv] : null; Object.assign(p, r && r.grp != null ? { grp: r.grp, no: r.no, ht: r.ht } : walkIn()); }
@@ -229,7 +231,13 @@ const setRoster = rows => {
   if (!Array.isArray(rows)) err('명단 형식이 맞지 않습니다');
   S.roster = rows.map((r, i) => ({ i, n: clean(r.n, 30), d: /^(없음|\.|-|)$/.test(clean(r.d)) ? '' : clean(r.d, 30), g: clean(r.g, 20) })).filter(r => r.n);
   S.roster.forEach((r, i) => { r.i = i; });
-  S.people.forEach(p => { if (p.sv == null) return; const r = S.roster.find(x => norm(x.n) === norm(p.name)); p.sv = r ? r.i : null; });
+  /* 이미 등록한 사람을 새 명단에 다시 연결: 본명+댄서네임이 같은 줄 먼저, 없으면 본명만 같은 줄 (이미 다른 사람에게 연결된 줄은 건너뜀 → 동명이인이 한 줄에 겹치지 않게).
+     새 명단에서 빠진 사람은 「명단 미확인」으로 */
+  const taken = new Set(), linked = S.people.filter(p => p.sv != null);
+  const link = (p, ok) => { const r = S.roster.find(x => !taken.has(x.i) && norm(x.n) === norm(p.name) && ok(x)); if (r) { taken.add(r.i); p.sv = r.i; p.gn = r.g; p.done = true; } };
+  linked.forEach(p => link(p, x => x.d === p.dn));
+  linked.forEach(p => { if (!p.done) link(p, () => true); });
+  linked.forEach(p => { if (!p.done) { p.sv = null; p.manual = true; } delete p.done; });
   S.pre = false; renumber(); // 명단이 바뀌면 전날 배정도 새로 해야 함
 };
 

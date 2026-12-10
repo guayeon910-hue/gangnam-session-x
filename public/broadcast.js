@@ -30,7 +30,7 @@ const scr = [
       return `<div class="jc"><header><h3>${esc(j.name)} 저지 · ${list.length}명</h3><span class="code">CODE ${esc(j.code)}</span>${j.submitted ? '' : `<button class="btn" data-act="paper" data-j="${ji}" title="이 노트북에서 ${esc(j.name)} 저지 채점 화면을 엽니다">종이 점수 입력 ↗</button>`}<span class="tag${j.submitted ? ' L' : ''}">${j.submitted ? '제출 완료' : j.n ? `채점 중 ${j.n}/${list.length}` : '대기'}</span></header><div class="rows">${rows}</div>${j.submitted ? `<div class="actions"><button class="btn" data-act="uns" data-j="${ji}">제출 취소 (다시 채점하게 열기)</button></div>` : ''}</div>`;
     }).join('')}</div>`;
   },
-  () => `<h2>팀 편성 공개</h2><p class="rule"><span><b>A 리더</b> 점수 상위</span><span><b>B 메인</b> 그다음</span><span><b>C 서브</b> 나머지</span><span>리더는 휴대폰에서 팀 이름을 정하세요</span></p>
+  () => `<h2>팀 편성 공개</h2><p class="rule"><span><b>A 리더</b> 점수 상위</span><span><b>B 메인</b> 그다음</span><span><b>C 서브</b> 나머지</span><span>리더마다 B·C에서 한 명씩 무작위</span><span>리더는 휴대폰에서 팀 이름을 정하세요</span></p>
   <p class="plan" style="margin:-6px 0 14px">${S.teams.length}팀 · 이름 정한 팀 ${S.teams.filter(t => t.named).length}/${S.teams.length}</p>
   <div class="teams">${S.teams.map((t, i) => `<div class="tc"><div class="hd${t.named ? '' : ' wait'}"><span class="tno px8">${pad(i + 1)}</span><b>${t.named ? esc(t.name) : '이름 정하는 중…'}</b>${ADMIN ? `<button class="tedit" data-act="tn" data-t="${i}" aria-label="${i + 1}팀 이름 입력">✎</button>` : ''}</div>${mems(t)}</div>`).join('')}</div>`,
   () => {

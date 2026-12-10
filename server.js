@@ -243,7 +243,7 @@ const autoStep = () => {
     R.tieRuns(sorted, j.scores, R.cutsFor(S, ji)).forEach(r => { if (!j.tieOk.includes(r.key)) j.tieOk.push(r.key); });
     if (S.phase === 1) submitJudge(ji);
   });
-  if (p === 2) S.teams.forEach((t, i) => { if (!t.named) { t.name = TNAMES[i] || `${i + 1}팀`; t.named = true; } });
+  if (p === 2) S.teams.forEach((t, i) => { if (!t.named) { const v = [TNAMES[i], ...TNAMES, `${i + 1}팀`].find(n => n && !S.teams.some(x => x !== t && x.name === n)) || `${i + 1}팀`; t.name = v; t.named = true; } });
   if (p === 3) {
     S.dm = null; let g = 0;
     while (R.curPicker(S) >= 0 && g++ < 200) {
@@ -320,7 +320,7 @@ const act = (a, ctx) => {
       const t = admin && a.team != null ? +a.team : (me ? teamOf(me.id) : -1);
       need(admin || isLeaderOf(me, t)); if (S.phase < 2 || S.phase > 3) err('지금은 팀 이름을 정할 수 없습니다'); if (!S.teams[t]) err('없는 팀입니다');
       const v = clean(a.name, 12); if (!v) err('팀 이름을 입력하세요');
-      if (S.teams.some((x, i) => i !== t && x.named && x.name === v)) err('다른 팀이 쓰는 이름입니다');
+      if (S.teams.some((x, i) => i !== t && x.name === v)) err('다른 팀이 쓰는 이름입니다'); // 아직 안 정한 팀의 기본 이름(예: 2팀)과도 겹치면 안 됨
       S.teams[t].name = v; S.teams[t].named = true; return;
     }
     case 'pickMatch': case 'pickOpp': case 'pickCancel': {
@@ -387,7 +387,8 @@ const view = c => {
     v: S.v, phase: S.phase, settings: { ...S.settings },
     roster: c.admin || (c.role === 'p' && !me && S.phase === 0) ? S.roster.map(({ grp, no, ht, ...r }) => (c.admin ? { ...r, grp, no, ht, used: used.has(r.i) } : { ...r, used: used.has(r.i) })) : [], // 명단은 관제와 등록 중인 휴대폰만
     people: S.people.map(({ token, at, rid, ...p }) => (c.admin ? { ...p, token } : p)),
-    judges: S.judges.map((j, ji) => ({ name: j.name, title: j.title, line: j.line, img: j.img ? j.img.v : null, submitted: j.submitted, ranks: j.ranks, ...(c.role === 'p' ? {} : { n: Object.keys(j.scores).length }),
+    // 저지 순위(누가 A·B·C조인지)는 조 편성 공개 전에는 관제와 그 저지 본인에게만 보냄
+    judges: S.judges.map((j, ji) => ({ name: j.name, title: j.title, line: j.line, img: j.img ? j.img.v : null, submitted: j.submitted, ranks: c.admin || c.ji === ji || S.phase >= 2 ? j.ranks : null, ...(c.role === 'p' ? {} : { n: Object.keys(j.scores).length }),
       ...(c.admin || c.ji === ji ? { scores: j.scores, order: j.order, tieOk: j.tieOk } : {}), ...(c.admin ? { code: j.code } : {}) })),
     teams: S.teams, slots: S.slots, dm: S.dm, res: S.res, lastNew: S.lastNew, flash: S.flash,
     pre: S.pre, show: S.show, end: c.admin || S.end.party.on ? S.end : { ...S.end, party: { on: false } }, // 뒤풀이는 공개 전까지 관제만
@@ -443,7 +444,17 @@ app.get('/admin', (req, res) => (isLocal(req) ? F.send(res, 'public/admin.html')
 app.get('/judge', (req, res) => F.send(res, 'public/judge.html'));
 app.get('/screen', (req, res) => F.send(res, 'public/screen.html'));
 app.get('/api/hello', (req, res) => res.json({ app: 'gangnam-session-x', nonce: TUN ? TUN.NONCE : '' }));
-app.get('/api/netcheck', async (req, res) => { if (!isLocal(req)) return res.status(403).json({ error: '권한이 없습니다' }); res.json(await netCheck()); }); // 이미 켜져 있는지 확인용
+/* 와이파이 주소로 실제로 들어와지는지: 노트북이 자기 와이파이 주소로 직접 접속해 봄.
+   Windows 방화벽은 허용인데 백신(V3 등)의 방화벽이 막는 경우를 잡아냄 */
+const selfReach = address => new Promise(done => {
+  const req = require('http').get({ host: address, port: PORT, path: '/api/hello', timeout: 3000 }, r => { let b = ''; r.on('data', d => { b += d; }); r.on('end', () => { try { done(JSON.parse(b).app === 'gangnam-session-x'); } catch (_) { done(false); } }); });
+  req.on('timeout', () => { req.destroy(); done(false); }); req.on('error', () => done(false));
+});
+app.get('/api/netcheck', async (req, res) => {
+  if (!isLocal(req)) return res.status(403).json({ error: '권한이 없습니다' });
+  const [r, reach] = await Promise.all([netCheck(), Promise.all(hosts().map(async h => ({ ...h, ok: await selfReach(h.address) })))]);
+  res.json({ ...r, reach });
+});
 // 화면 파일·글꼴 (인터넷 없어도 글꼴 유지). exe 안에 묶여 있으면 거기서 꺼냄
 app.get(/^\/(?!api\/).*/, (req, res, next) => (F.send(res, F.keyFor(req.path)) ? undefined : next()));
 

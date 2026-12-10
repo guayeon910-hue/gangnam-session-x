@@ -69,7 +69,10 @@ const ncView = () => {
   if (block) out.push('<div class="ncl bad"><b>방화벽이 이 프로그램을 막고 있습니다.</b> 처음 실행할 때 뜬 방화벽 창을 닫거나 「취소」를 누르면 이렇게 됩니다. Windows 보안 → 방화벽 및 네트워크 보호 → 「방화벽에서 앱 허용」 → 이 프로그램의 「개인」「공용」을 모두 체크하세요.</div>');
   else if (!allow && NC.fwRead) out.push(`<div class="ncl bad"><b>방화벽 허용이 없습니다${cat ? ` (${CN[cat]} 네트워크)` : ''}.</b> Windows 보안 → 방화벽 및 네트워크 보호 → 「방화벽에서 앱 허용」 → 「다른 앱 허용」으로 이 프로그램을 추가하고 「개인」「공용」을 모두 체크하세요.</div>`);
   else if (allow) out.push('<div class="ncl ok">방화벽: 허용되어 있습니다.</div>');
-  if (!block && allow) out.push('<div class="ncl">그래도 와이파이로 안 붙으면 와이파이가 기기끼리 통신을 막는 경우입니다 (카페·게스트 와이파이). 인터넷 주소 방식을 쓰세요.</div>');
+  const rc = host && (NC.reach || []).find(x => x.address === host.address);
+  if (rc && !rc.ok) out.push(`<div class="ncl bad"><b>이 노트북에서도 와이파이 주소(${esc(host.address)})로 들어와지지 않습니다.</b> ${allow && !block ? 'Windows 방화벽은 허용인데 막혀 있으니, 백신 프로그램(V3·알약 등)의 방화벽이 막는 경우가 많습니다. 백신의 방화벽(네트워크 보호)에서 이 프로그램을 허용하거나, 인터넷 주소 방식을 쓰세요.' : '위의 방화벽 설정을 먼저 고치세요.'}</div>`);
+  else if (rc && rc.ok) out.push('<div class="ncl ok">이 노트북에서 와이파이 주소로 접속: 됩니다.</div>');
+  if (!block && allow && (!rc || rc.ok)) out.push('<div class="ncl">그래도 휴대폰이 와이파이로 안 붙으면 와이파이가 기기끼리 통신을 막는 경우입니다 (카페·게스트 와이파이). 인터넷 주소 방식을 쓰세요.</div>');
   out.push(`<p class="small" style="margin-top:6px">프로그램: ${esc(NC.prog)}</p>`);
   return out.join('');
 };

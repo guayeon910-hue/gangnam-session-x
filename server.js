@@ -34,7 +34,7 @@ const defaults = () => ({
 const code4 = () => String(crypto.randomInt(1000, 10000));
 const newCodes = () => { const a = code4(); let b = code4(); while (b === a) b = code4(); return [a, b]; }; // 설치마다 다른 저지 코드
 const freshJudges = (old) => (old || newCodes().map((code, i) => ({ name: ['마리오', '파도'][i], code })))
-  .map(j => ({ name: j.name, code: j.code, title: j.title || '', line: j.line || '', img: j.img || null, scores: {}, order: [], tieOk: [], submitted: false, ranks: null }));
+  .map(j => ({ name: j.name, code: j.code, title: j.title || '', line: j.line || '', img: j.img || null, keys: j.keys || [], scores: {}, order: [], tieOk: [], submitted: false, ranks: null }));
 /* 마지막 화면 (캐스트·단체사진·뒤풀이): 현장에서 관제가 채움 */
 const defEnd = () => ({ cast: '호스트: ', photo: '단체사진 찍어요! 모두 무대 앞으로 모여 주세요', party: { on: false, name: '', time: '', addr: '', link: '' } });
 const fresh = (keep) => ({
@@ -48,8 +48,27 @@ const fresh = (keep) => ({
   recover: [], // 다른 브라우저로 다시 들어온 참가자의 내 화면 되찾기 요청 (관제가 승인)
 });
 let S;
-try { S = JSON.parse(fs.readFileSync(FILE, 'utf8')); S.settings = { ...defaults(), ...S.settings }; S.recover = S.recover || []; S.pre = !!S.pre; S.show = S.show || null; S.end = { ...defEnd(), ...(S.end || {}) }; S.judges.forEach(j => { j.title = j.title || ''; j.line = j.line || ''; j.img = j.img || null; }); console.log(`저장된 상태 불러옴 (${R.PHASES[S.phase]}, ${S.people.length}명)`); }
-catch (_) { S = fresh(); }
+/* 진행 기록 불러오기. state.json이 깨졌으면(전원이 갑자기 꺼지는 등) 그 파일을 따로 남겨 두고
+   가장 최근의 성한 기록(.tmp · 자동 백업)으로 이어 감. 그냥 새로 시작하면 다음 저장 때 기록이 덮여 사라짐 */
+const readState = f => { const s = JSON.parse(fs.readFileSync(f, 'utf8')); if (!s || !Array.isArray(s.people) || !Array.isArray(s.judges)) throw new Error('형식이 다름'); return s; };
+const loadState = () => {
+  if (!fs.existsSync(FILE)) return null;
+  try { return readState(FILE); } catch (e) {
+    const keep = path.join(DATA, `state-깨짐-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
+    try { fs.copyFileSync(FILE, keep); } catch (_) {}
+    console.error(`\n  ※ 진행 기록(state.json)이 깨져 있습니다: ${e.message}\n     깨진 파일은 ${path.basename(keep)} 로 남겨 두었습니다.`);
+    let list = [];
+    try { list = fs.readdirSync(DATA).filter(n => n === 'state.json.tmp' || /^backup-.*\.json$/.test(n)).map(n => path.join(DATA, n)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs); } catch (_) {}
+    for (const f of list) { try { const s = readState(f); console.error(`     가장 최근의 성한 기록 ${path.basename(f)} 으로 이어 갑니다.\n`); return s; } catch (_) {} }
+    console.error('     이어 갈 성한 기록이 없어 처음 상태로 시작합니다.\n');
+    return null;
+  }
+};
+try {
+  S = loadState();
+  if (S) { S.settings = { ...defaults(), ...S.settings }; S.recover = S.recover || []; S.pre = !!S.pre; S.show = S.show || null; S.end = { ...defEnd(), ...(S.end || {}) }; S.judges.forEach(j => { j.title = j.title || ''; j.line = j.line || ''; j.img = j.img || null; j.keys = j.keys || []; }); console.log(`저장된 상태 불러옴 (${R.PHASES[S.phase]}, ${S.people.length}명)`); }
+} catch (_) { S = null; }
+if (!S) S = fresh();
 
 /* 저장은 요청과 분리: 실패해도 진행은 계속되고 잠시 뒤 다시 시도
    (Windows에서 백신·검색 색인이 파일을 잡고 있으면 rename이 가끔 막힘) */
@@ -70,12 +89,16 @@ process.on('SIGINT', () => { flush(); process.exit(0); });
 process.on('SIGTERM', () => { flush(); process.exit(0); });
 // 검은 창의 X 버튼(SIGHUP)·Ctrl+Break: 마지막 변경까지 저장하고 종료
 for (const sig of ['SIGHUP', 'SIGBREAK']) try { process.on(sig, () => { flush(); process.exit(0); }); } catch (_) {}
-const backup = () => {
+/* 예상 못 한 오류 하나로 대회 중 서버가 꺼지지 않게: 기록만 남기고 계속 */
+process.on('uncaughtException', e => { console.error('예상 못 한 오류 (서버는 계속 돕니다):', e); try { flush(); } catch (_) {} });
+process.on('unhandledRejection', e => { console.error('예상 못 한 오류 (서버는 계속 돕니다):', e); });
+const backup = (tag = '') => {
   if (!S.people.length) return;
   const ts = new Date().toISOString().replace(/[:.]/g, '-');
   fs.mkdirSync(DATA, { recursive: true });
-  fs.writeFileSync(path.join(DATA, `backup-${ts}.json`), JSON.stringify(S));
+  fs.writeFileSync(path.join(DATA, `backup-${ts}${tag}.json`), JSON.stringify(S));
 };
+const backupSafe = tag => { try { backup(tag); } catch (e) { console.error('백업 실패:', e.message); } };
 
 /* ---------- 도우미 ---------- */
 class E extends Error {}
@@ -218,7 +241,7 @@ const setSettings = a => {
     const js = a.judges.map(j => ({ name: clean(j.name, 10), code: clean(j.code, 8) }));
     if (js.length !== S.judges.length || js.some(j => !j.name || !/^\d{4}$/.test(j.code))) err('저지 이름과 4자리 숫자 코드를 입력하세요');
     if (js[0].code === js[1].code) err('두 저지 코드가 같습니다');
-    js.forEach((j, i) => { S.judges[i].name = j.name; S.judges[i].code = j.code; });
+    js.forEach((j, i) => { if (S.judges[i].code !== j.code) S.judges[i].keys = []; S.judges[i].name = j.name; S.judges[i].code = j.code; }); // 코드를 바꾸면 그 저지의 입장 열쇠도 무효
   }
   S.settings = n;
   if (S.phase === 1 && n.extra !== s.extra) S.judges.forEach(j => { j.submitted = false; j.ranks = null; j.tieOk = []; });
@@ -291,7 +314,12 @@ const act = (a, ctx) => {
       const rid = String(a.rid || ''); const p = /^[0-9a-f]{32}$/.test(rid) && S.people.find(x => x.rid === rid);
       return p ? { token: p.token } : {};
     }
-    case 'judgeLogin': { const k = judgeIdx(clean(a.code), ctx.req); if (k === -2) err('코드를 여러 번 틀렸습니다. 10분 뒤에 다시 하세요'); if (k < 0) err('코드가 맞지 않습니다'); return { ji: k }; }
+    case 'judgeLogin': {
+      const k = judgeIdx(clean(a.code), ctx.req); if (k === -2) err('코드를 여러 번 틀렸습니다. 10분 뒤에 다시 하세요'); if (k < 0) err('코드가 맞지 않습니다');
+      // 입장 열쇠: 이 휴대폰은 이후 코드 대신 이 열쇠로 확인 → 같은 와이파이의 다른 사람이 코드를 틀려 잠겨도 채점이 끊기지 않음
+      const key = crypto.randomBytes(16).toString('hex'); const j = S.judges[k]; j.keys = (j.keys || []).concat(key).slice(-20);
+      return { ji: k, key };
+    }
     case 'score': {
       need(J); if (S.phase !== 1) err('지금은 채점할 수 없습니다'); if (J.submitted) err('이미 제출했습니다');
       const id = +a.id; if (!group(ji).includes(id)) err('배정된 참가자가 아닙니다');
@@ -344,7 +372,7 @@ const act = (a, ctx) => {
       r.st = a.type === 'recoverOk' ? 'ok' : 'no'; r.at = Date.now(); return;
     }
     case 'win': need(admin); if (S.phase !== 4) err('본선 중이 아닙니다'); if (!R.setWin(S, +a.r, +a.i, +a.team)) err('결과를 넣을 수 없는 경기입니다'); return;
-    case 'next': need(admin); go(1); return;
+    case 'next': need(admin); go(1); backupSafe(`-${S.phase + 1}단계`); return; // 단계가 넘어갈 때마다 자동 백업
     case 'prev': need(admin); go(-1); return;
     case 'auto': need(admin); autoStep(); return;
     case 'reset': need(admin); backup(); S = fresh(S); return;
@@ -410,7 +438,9 @@ const app = express();
 /* 노트북 자신인지: 인터넷 주소(터널)로 들어온 요청도 노트북 안에서 오는 것처럼 보이므로 Cloudflare 표시와 주소창 호스트로 걸러 냄 */
 const isLocal = req => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) && !req.headers['cf-connecting-ip'] && !req.headers['cf-ray'] && !req.headers['x-forwarded-for']
   && ['localhost', '127.0.0.1', '[::1]'].includes(String(req.headers.host || '').toLowerCase().replace(/:[0-9]+$/, ''));
-const ipOf = req => String(req.headers['cf-connecting-ip'] || req.socket.remoteAddress).replace('::ffff:', '');
+const LOOP = ['127.0.0.1', '::1', '::ffff:127.0.0.1'];
+// 휴대폰 주소: Cloudflare 표시는 터널(노트북 안의 터널 프로그램)로 들어온 요청일 때만 믿음. 와이파이로 직접 들어온 요청이 이 표시를 꾸며 잠금을 피하지 못하게
+const ipOf = req => String((LOOP.includes(req.socket.remoteAddress) && req.headers['cf-connecting-ip']) || req.socket.remoteAddress).replace('::ffff:', '');
 /* 저지 코드: 인터넷에 열려 있으니 틀린 시도가 많은 곳은 10분 동안 막음 */
 const FAILS = new Map();
 const judgeIdx = (code, req) => {
@@ -420,6 +450,11 @@ const judgeIdx = (code, req) => {
   const k = S.judges.findIndex(j => j.code === String(code));
   if (k < 0) { L.push(now); FAILS.set(ip, L); if (FAILS.size > 5000) FAILS.clear(); }
   return k;
+};
+/* 저지 확인: 입장 열쇠가 맞으면 그 저지 (잠금과 상관없음), 아니면 코드로 */
+const judgeOf = (code, key, req) => {
+  if (/^[0-9a-f]{32}$/.test(key)) { const k = S.judges.findIndex(j => (j.keys || []).includes(key)); if (k >= 0) return k; }
+  return judgeIdx(code, req);
 };
 const applyNet = () => { if (!TUN) return; if (S.settings.net === 'internet') TUN.start(); else TUN.stop(); };
 const clients = new Set();
@@ -456,14 +491,18 @@ app.get('/api/netcheck', async (req, res) => {
   res.json({ ...r, reach });
 });
 // 화면 파일·글꼴 (인터넷 없어도 글꼴 유지). exe 안에 묶여 있으면 거기서 꺼냄
-app.get(/^\/(?!api\/).*/, (req, res, next) => (F.send(res, F.keyFor(req.path)) ? undefined : next()));
+app.get(/^\/(?!api\/).*/, (req, res, next) => {
+  const key = F.keyFor(req.path);
+  if (key === 'public/admin.html' && !isLocal(req)) return res.status(403).send('관제 화면은 노트북에서만 열 수 있습니다'); // /admin.html 로 돌아 들어오는 것도 막음
+  return F.send(res, key) ? undefined : next();
+});
 
 /* 화면 하나의 연결 정보 (실시간 연결 · 주기 확인 공통) */
 const mkClient = (req, res) => {
   const q = req.query;
   const c = { res, role: q.role, admin: q.role === 'admin' && isLocal(req), t: String(q.t || ''), rk: String(q.rk || '') };
   c.via = req.headers['cf-connecting-ip'] ? 'net' : isLocal(req) ? 'local' : 'lan';
-  if (q.role === 'j') { const k = judgeIdx(String(q.c || ''), req); c.ji = k < 0 ? null : k; }
+  if (q.role === 'j') { const k = judgeOf(String(q.c || ''), String(q.k || ''), req); c.ji = k < 0 ? null : k; }
   return c;
 };
 const joined = (c, req) => {
@@ -486,7 +525,7 @@ const polls = new Map();
 app.get('/api/poll', (req, res) => {
   const q = req.query, id = String(q.id || '').slice(0, 40);
   if (!id) return res.status(400).json({ error: 'id' });
-  const key = [id, q.role, q.t || '', q.rk || '', q.c || ''].join('|');
+  const key = [id, q.role, q.t || '', q.rk || '', q.c || '', q.k || ''].join('|');
   let c = polls.get(key);
   if (!c) {
     c = mkClient(req, null); c.seq = 0; c.data = '';
@@ -507,7 +546,7 @@ app.post('/api/action', (req, res) => {
   const a = req.body || {};
   const ctx = { admin: !!a.admin && isLocal(req), req };
   if (a.t) ctx.me = S.people.find(p => p.token === String(a.t)) || null;
-  if (a.c) { const k = judgeIdx(String(a.c), req); ctx.ji = k < 0 ? null : k; }
+  if (a.c || a.k) { const k = judgeOf(String(a.c || ''), String(a.k || ''), req); ctx.ji = k < 0 ? null : k; }
   const snapshot = JSON.stringify(S);
   try {
     const out = act(a, ctx);

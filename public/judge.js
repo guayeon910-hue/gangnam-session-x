@@ -1,8 +1,10 @@
 /* 저지 휴대폰: 코드 입장 → 점수 → 순위 확인 → 제출 */
 const JK = 'gsx_judge';
 const QC = new URLSearchParams(location.search).get('code'); // 관제에서 「종이 점수 입력」으로 연 창: 이 창에서만 그 저지로 입장
-let code = QC || localStorage.getItem(JK) || '', jerr = '', TAB = 'score';
-const keep = c => { if (!QC) localStorage.setItem(JK, c); };
+const KK = 'gsx_jkey'; // 입장 열쇠: 같은 와이파이의 누군가가 코드를 여러 번 틀려 잠겨도 이 휴대폰은 계속 채점
+let code = QC || localStorage.getItem(JK) || '', jkey = QC ? '' : localStorage.getItem(KK) || '', jerr = '', TAB = 'score';
+const keep = (c, k) => { if (!QC) { localStorage.setItem(JK, c); if (k) localStorage.setItem(KK, k); else localStorage.removeItem(KK); } };
+const forget = () => { code = ''; jkey = ''; if (!QC) { localStorage.removeItem(JK); localStorage.removeItem(KK); } Net.extra = {}; };
 
 /* 점수 보내기: 데이터(LTE) 접속에서는 요청 순서가 바뀌거나 끊길 수 있어서
    - PEND: 아직 못 보낸 점수 (참가자 id → 점수, null은 지우기). 한 번에 모아 한 요청으로, 앞 요청이 끝난 뒤에만 다음을 보냄
@@ -35,12 +37,12 @@ const flushScores = async () => {
 };
 
 const start = () => {
-  Net.extra = code ? { c: code } : {};
-  connect('role=j&c=' + encodeURIComponent(code), s => {
+  Net.extra = code ? { c: code, ...(jkey ? { k: jkey } : {}) } : {};
+  connect('role=j&c=' + encodeURIComponent(code) + (jkey ? '&k=' + jkey : ''), s => {
     setS(s);
     if (s.ji != null && !pendLoaded) { pendLoaded = true; loadPend(); if (PEND.size) flushScores(); }
     overlay();
-    if (code && s.ji == null) { code = ''; if (!QC) localStorage.removeItem(JK); Net.extra = {}; jerr = '코드가 바뀌었거나 맞지 않습니다. 다시 입력하세요'; }
+    if (code && s.ji == null) { forget(); jerr = '코드가 바뀌었거나 맞지 않습니다. 다시 입력하세요'; }
     render();
   });
 };
@@ -107,7 +109,7 @@ const setScore = (id, v) => {
 
 document.addEventListener('click', async e => {
   const b = e.target.closest('[data-act]'); if (!b || b.disabled) return; const a = b.dataset.act, d = b.dataset;
-  if (a === 'jout') { if (PEND.size && !confirm(`아직 서버에 못 보낸 점수 ${PEND.size}건이 있습니다. 나가면 사라집니다. 나갈까요?`)) return; PEND.clear(); SENT.clear(); savePend(); pendLoaded = false; if (QC) { window.close(); return; } code = ''; localStorage.removeItem(JK); jerr = ''; start(); return; }
+  if (a === 'jout') { if (PEND.size && !confirm(`아직 서버에 못 보낸 점수 ${PEND.size}건이 있습니다. 나가면 사라집니다. 나갈까요?`)) return; PEND.clear(); SENT.clear(); savePend(); pendLoaded = false; if (QC) { window.close(); return; } forget(); jerr = ''; start(); return; }
   if (a === 'tab') { TAB = d.t; render(); window.scrollTo(0, 0); return; }
   if (a === 'sc') { const id = +d.id, cur = J().scores[id]; setScore(id, cur == null ? mid() : snap(cur + (+d.d) * st().scoreStep)); return; }
   if (a === 'tm') { send('tieMove', { id: +d.id, dir: +d.d }); return; }
@@ -119,7 +121,8 @@ document.addEventListener('change', e => {
   const id = +n.dataset.id, raw = n.value.trim();
   if (raw === '') return setScore(id, null);
   const v = +raw; if (!isFinite(v) || v < st().scoreMin || v > st().scoreMax) { toast(`${st().scoreMin}~${st().scoreMax}점 사이로 입력하세요`); n.value = J().scores[id] != null ? J().scores[id] : ''; return; }
-  n.blur(); setScore(id, snap(v));
+  const sv = snap(v); if (Math.abs(sv - v) > 1e-9) toast(`${st().scoreStep}점 단위라서 ${fmtScore(sv)}점으로 맞췄습니다`);
+  n.blur(); setScore(id, sv);
 });
 /* Enter: 저장하고 다음 사람 칸으로 (종이 심사표 보고 연달아 입력) */
 document.addEventListener('keydown', e => {
@@ -129,8 +132,9 @@ document.addEventListener('keydown', e => {
 });
 document.addEventListener('submit', async e => {
   e.preventDefault(); if (e.target.id !== 'jForm') return;
-  const c = $('jCode').value.trim(); const j = await send('judgeLogin', { code: c });
-  if (j) { code = c; keep(code); jerr = ''; start(); } else { jerr = '코드가 맞지 않습니다'; render(); }
+  const c = $('jCode').value.trim(); const x = await post('judgeLogin', { code: c });
+  if (x.j) { code = c; jkey = x.j.key || ''; keep(code, jkey); jerr = ''; start(); }
+  else { jerr = x.net ? '서버에 연결할 수 없습니다. 잠시 뒤 다시 하세요' : x.err; render(); } // 잠금(10분)일 때도 그 이유를 그대로 보여 줌
 });
 
 start();

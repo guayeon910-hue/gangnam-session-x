@@ -220,7 +220,7 @@ const register = a => {
     if (S.roster.some(r => r.d === dn && !r.ab && !S.people.some(p => p.sv === r.i))) err('명단에 있는 다른 참가자의 댄서네임입니다. 다른 이름을 쓰세요'); // 나중에 그 사람이 등록할 때 겹치지 않게
   }
   const p = { id: S.nextId++, name, dn, ch, sv, manual, gn, token: crypto.randomBytes(12).toString('hex'), at: Date.now(), ...(rid ? { rid } : {}) };
-  if (S.pre) { const r = sv != null ? S.roster[sv] : null; Object.assign(p, r && r.grp != null ? { grp: r.grp, no: r.no, ht: r.ht } : walkIn()); }
+  if (S.pre) { const r = sv != null ? S.roster[sv] : null; Object.assign(p, r && r.grp != null ? { grp: r.grp, no: r.no, ht: r.ht, lb: r.lb } : walkIn()); }
   S.people.push(p); renumber(); S.lastNew = p.id;
   return { token: p.token, id: p.id };
 };

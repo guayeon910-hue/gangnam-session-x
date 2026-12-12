@@ -88,11 +88,13 @@ const jName = g => (S.judges[g] ? S.judges[g].name : '');
 const gsize = g => S.people.filter(p => p.grp === g).length;
 const heat = p => p.ht || (p.no <= Math.ceil(gsize(p.grp) / 2) ? 1 : 2); // 전날 배정이면 인쇄한 그룹 그대로
 const byNo = list => list.slice().sort((a, b) => a.no - b.no);
-const where = p => `${esc(jName(p.grp))} 심사 ${heat(p)}그룹 ${pad(p.no)}번`;
-const shortNo = p => `${p.grp + 1}-${heat(p)}·${pad(p.no)}`;
+const numL = p => p.lb || pad(p.no); // 엑셀에서 정한 번호(B-2 등)가 있으면 그대로
+const grpL = p => p.lb ? String(p.lb).split('-')[0] : String(heat(p));
+const where = p => p.lb ? `${esc(jName(p.grp))} 심사 ${esc(p.lb)}` : `${esc(jName(p.grp))} 심사 ${heat(p)}그룹 ${pad(p.no)}번`;
+const shortNo = p => p.lb ? esc(p.lb) : `${p.grp + 1}-${heat(p)}·${pad(p.no)}`;
 const who = p => `<span class="dn">${esc(p.dn)}</span> <span class="rn">${esc(p.name)}</span>`;
-const ghd = (h, L) => `<div class="ghd">${h}그룹 · ${pad(L[0].no)}~${pad(L[L.length - 1].no)}번 · ${L.length}명</div>`;
-const byHeat = (list, fn) => [1, 2].map(h => { const L = byNo(list.filter(p => heat(p) === h)); return L.length ? ghd(h, L) + L.map(fn).join('') : ''; }).join('');
+const ghd = (h, L) => L[0].lb ? `<div class="ghd">${esc(grpL(L[0]))}그룹 · ${L.length}명</div>` : `<div class="ghd">${h}그룹 · ${pad(L[0].no)}~${pad(L[L.length - 1].no)}번 · ${L.length}명</div>`;
+const byHeat = (list, fn) => [1, 2, 3].map(h => { const L = byNo(list.filter(p => heat(p) === h)); return L.length ? ghd(h, L) + L.map(fn).join('') : ''; }).join('');
 /* 저지쇼·마지막 화면용 */
 const jTitle = j => j.title || `${j.name} 저지`;
 const jPic = (j, ji) => (j.img ? `<img class="jimg" src="/api/judgeImg/${ji}?v=${j.img}" alt="${esc(jTitle(j))}">` : `<div class="jimg none px8">?</div>`);

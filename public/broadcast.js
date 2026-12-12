@@ -26,14 +26,14 @@ const scr = [
     <div class="g2"><div class="poster"><div class="qrbox"><img src="/api/qr.svg?text=${encodeURIComponent(url)}" alt="참가 등록 QR"></div><div class="url">${esc(url)}</div><div class="counter">ENTRY <i>${S.people.length}</i>/${S.settings.cap}</div>
     ${last ? `<div class="newch">${face(last.ch)}<div><div class="k">NEW CHALLENGER</div>${who(last)}<div class="small">${where(last)}</div></div></div>` : ''}</div>
     <div><div class="bstat"><span>캐릭터 <b>${Rr.CHAR_NAMES.length - S.people.length}</b>/${Rr.CHAR_NAMES.length} 남음</span>${ADMIN ? (S.roster.length ? `<span>명단 <b>${S.roster.length}</b>명 중 등록 <b>${S.people.length - man}</b>명</span>` : '<span class="tag warn">참가자 명단 없음 · 오른쪽에서 엑셀을 불러오세요</span>') + (man ? `<span class="tag warn">명단 미확인 현장 등록 ${man}명</span>` : '') : ''}</div><div class="board">${board}</div>
-    <p class="small" style="margin-top:8px">왼쪽 위 숫자 = 심사 저지-그룹·번호 (${S.judges.map((j, k) => `${k + 1} ${esc(j.name)}`).join(' · ')} 저지)</p>
+    <p class="small" style="margin-top:8px">${[...S.roster, ...S.people].some(r => r.lb) ? `왼쪽 위 = 예선 순서 번호 (${S.judges.map((j, k) => `${esc(j.name)} ${[...new Set([...S.roster, ...S.people].filter(r => r.grp === k && r.lb).map(r => String(r.lb).split('-')[0]))].sort().join('·')}`).join(' / ')})` : `왼쪽 위 숫자 = 심사 저지-그룹·번호 (${S.judges.map((j, k) => `${k + 1} ${esc(j.name)}`).join(' · ')} 저지)`}</p>
     ${ADMIN ? `<p class="plan">${planText(S.people.length, S.settings.extra)}</p>` : ''}</div></div>`;
   },
   () => {
     const { T } = Rr.teamPlan(S.people.length, S.settings.extra);
     if (!ADMIN) return `<h2>예선 심사</h2><p class="lead">저지가 휴대폰으로 채점하고 있습니다. 점수 순으로 A조(리더) · B조(메인) · C조(서브)가 나뉘고, 전체 순위와 경계 동점 순서가 확정되면 팀을 공개합니다.</p>
       <div class="judges">${S.judges.map((j, ji) => { const list = S.people.filter(p => p.grp === ji); const pct = list.length ? Math.round(j.n / list.length * 100) : 0;
-        return `<div class="jc"><header><h3>${esc(j.name)} 저지 · ${list.length}명</h3><span class="tag${j.submitted ? ' L' : ''}">${j.submitted ? '제출 완료' : j.n ? '채점 중' : '대기'}</span></header><div class="prog"><i style="width:${j.submitted ? 100 : pct}%"></i></div><div class="mini">${byHeat(list, p => `<div class="mrow">${face(p.ch)}<span>${who(p)}</span><span class="rn">${pad(p.no)}</span></div>`)}</div></div>`; }).join('')}</div>`;
+        return `<div class="jc"><header><h3>${esc(j.name)} 저지 · ${list.length}명</h3><span class="tag${j.submitted ? ' L' : ''}">${j.submitted ? '제출 완료' : j.n ? '채점 중' : '대기'}</span></header><div class="prog"><i style="width:${j.submitted ? 100 : pct}%"></i></div><div class="mini">${byHeat(list, p => `<div class="mrow">${face(p.ch)}<span>${who(p)}</span><span class="rn">${esc(numL(p))}</span></div>`)}</div></div>`; }).join('')}</div>`;
     return `<h2>예선 심사 진행 중</h2><p class="lead">운영진 전용 화면입니다. 점수와 저지 코드가 보이니 프로젝터에는 「송출 화면」을 띄우세요.</p>
     <p class="plan" style="margin:-8px 0 14px">${planText(S.people.length, S.settings.extra)} · A조 ${T}명 · B조 ${T}명 · C조 ${S.people.length - 2 * T}명</p>
     <div class="judges">${S.judges.map((j, ji) => {

@@ -101,7 +101,7 @@ const scoreRow = p => {
   const active = document.activeElement;
   const revision = active?.id === 'sc' + p.id && active.dataset.event === S.eventId
     ? Number(active.dataset.revision) : J().revisions[p.id] || 0;
-  return `<div class="srow${v != null ? ' done' : ''}">${face(p.ch)}<div>${who(p)}<div class="meta">${heat(p)}그룹 ${pad(p.no)}번</div></div>
+  return `<div class="srow${v != null ? ' done' : ''}">${face(p.ch)}<div>${who(p)}<div class="meta">${p.lb ? esc(p.lb) : `${heat(p)}그룹 ${pad(p.no)}번`}</div></div>
   <div class="stp"><button type="button" data-act="sc" data-id="${p.id}" data-d="-1" aria-label="${esc(p.dn)} 점수 내리기">−</button><input id="sc${p.id}" data-live data-id="${p.id}" data-event="${esc(S.eventId)}" data-revision="${revision}" class="${v != null ? 'set' : ''}" type="number" inputmode="decimal" step="${st().scoreStep}" min="${st().scoreMin}" max="${st().scoreMax}" value="${v != null ? v : ''}" placeholder="—" aria-label="${esc(p.dn)} 점수"><button type="button" data-act="sc" data-id="${p.id}" data-d="1" aria-label="${esc(p.dn)} 점수 올리기">+</button></div></div>`;
 };
 
@@ -126,7 +126,7 @@ const render = () => {
   if (S.ji == null) { paint(pb, login()); return; }
   const j = J(), list = myList(), N = list.length;
   let h = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div><div class="small">${esc(j.name)} 심사 · 배정 ${N}명</div><b style="font-size:20px">${esc(j.name)} 저지</b></div><button class="btn" data-act="jout">나가기</button></div>`;
-  if (S.phase === 0) { paint(pb, h + `<div class="box">참가 등록 중입니다. 등록이 마감되면 채점이 열립니다. 지금 배정된 참가자를 미리 볼 수 있습니다.</div><div style="margin-top:10px">${byHeat(list, p => `<div class="jrow">${'<span class="rk">·</span>'}${face(p.ch)}<span>${who(p)}</span><span class="small">${heat(p)}그룹<br>${pad(p.no)}번</span></div>`)}</div>`); return; }
+  if (S.phase === 0) { paint(pb, h + `<div class="box">참가 등록 중입니다. 등록이 마감되면 채점이 열립니다. 지금 배정된 참가자를 미리 볼 수 있습니다.</div><div style="margin-top:10px">${byHeat(list, p => `<div class="jrow">${'<span class="rk">·</span>'}${face(p.ch)}<span>${who(p)}</span><span class="small">${p.lb ? esc(p.lb) : `${heat(p)}그룹<br>${pad(p.no)}번`}</span></div>`)}</div>`); return; }
   if (!j.submitted && S.phase === 1) {
     const done = list.filter(p => j.scores[p.id] != null).length;
     h += `<div class="box">점수 ${st().scoreMin}~${st().scoreMax}점 (${st().scoreStep}점 단위) · 채점 <b>${done}/${N}</b><br><span class="small">두 저지의 점수를 합쳐 전체 순위로 A·B·C조를 정합니다.</span></div>`;

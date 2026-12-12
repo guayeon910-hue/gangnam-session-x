@@ -158,7 +158,14 @@ class Phone {
   click(act, data = {}) { const btn = { dataset: { act, ...data }, disabled: false }; return this.fire('click', { target: { closest: () => btn } }); }
   submit(id) { return this.fire('submit', { preventDefault() {}, target: { id } }); }
   setVal(id, v) { this.doc.getElementById(id).value = String(v); }
-  change(id, v, dataset = {}) { const el = this.doc.getElementById(id); el.value = String(v); Object.assign(el.dataset, dataset); return this.fire('change', { target: el }); }
+  change(id, v) {
+    const input = this.html().match(new RegExp(`<input[^>]* id="${id}"[^>]*>`));
+    if (!input) throw new Error(`입력 칸을 찾을 수 없습니다: ${id}`);
+    const el = this.doc.getElementById(id);
+    el.value = String(v);
+    el.dataset = Object.fromEntries([...input[0].matchAll(/data-([a-z]+)="([^"]*)"/g)].map(x => [x[1], x[2]]));
+    return this.fire('change', { target: el });
+  }
   buttons(act) {
     return [...this.html().matchAll(new RegExp(`<button[^>]*data-act="${act}"[^>]*>`, 'g'))].map(m => m[0]).filter(t => !/\sdisabled[\s>]/.test(t))
       .map(t => Object.fromEntries([...t.matchAll(/data-([a-z]+)="([^"]*)"/g)].map(x => [x[1], x[2]])));
@@ -200,7 +207,7 @@ async function judgeScore(jp, ids, upto) {
   const s = jp.S().settings;
   for (const id of ids.slice(0, upto)) {
     await sleep(rnd(30, 120));
-    if (Math.random() < 0.5) await jp.change('sc' + id, randScore(s), { id: String(id) });
+    if (Math.random() < 0.5) await jp.change('sc' + id, randScore(s));
     else { const k = 1 + Math.floor(Math.random() * 7); for (let i = 0; i < k; i++) { await jp.click('sc', { id: String(id), d: Math.random() < 0.75 ? '1' : '-1' }); await sleep(25); } }
   }
 }
@@ -208,18 +215,11 @@ async function judgeFinish(jp) {
   const ji = jp.S().ji;
   await waitFor(() => { const j = jp.S().judges[ji]; return jp.S().people.filter(p => p.grp === ji).every(p => j.scores[p.id] != null); }, 15000, '점수 서버 반영');
   await jp.click('tab', { t: 'rank' });
-  let ties = 0;
-  for (let k = 0; k < 10; k++) {
-    await sleep(250);
-    const toks = jp.buttons('tok'); if (!toks.length) break;
-    const tms = jp.buttons('tm'); if (tms.length && Math.random() < 0.7) { const t = pick(tms); await jp.click('tm', { id: t.id, d: t.d }); await sleep(250); }
-    await jp.click('tok', { key: jp.buttons('tok')[0].key }); ties++;
-  }
   await waitFor(() => jp.buttons('jsubmit').length > 0, 20000, '제출 버튼 활성');
   jp.want = JSON.stringify(jp.S().judges[ji].scores); // 제출 직전 저지 화면의 점수 (서버에 이대로 남아야 함)
   await jp.click('jsubmit');
   await waitFor(() => jp.S().judges[ji].submitted, 10000, '제출 반영');
-  return ties;
+
 }
 
 /* ---------- 시나리오 ---------- */
@@ -247,7 +247,7 @@ const makeRoster = n => {
     let locked = false; for (let k = 0; k < 12; k++) { const r = await fetch(PBASE + '/api/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'judgeLogin', code: String(1000 + k) }) }); const j = await r.json(); if (/여러 번/.test(j.error || '')) locked = true; }
     check(locked, '저지 코드를 계속 틀리면 그 접속을 10분 동안 막음');
   }
-  const roster = makeRoster(N + 6);
+  const roster = makeRoster(PRE ? Math.min(R.CHAR_NAMES.length, N + 6) : N + 6);
   await api('settings', { cap: N, extra: MODE });
   await api('roster', { rows: roster });
   const A0 = await adminState(); const codes = A0.judges.map(j => j.code);
@@ -331,18 +331,26 @@ const makeRoster = n => {
   }
   // 채점 중 화면이 꺼졌다 켜진 참가자 (연결이 조용히 끊김)
   const sleeper = ph[Math.min(10, N - 1)]; sleeper.kill();
-  const tiesFound = await Promise.all(J.map(j => judgeFinish(j)));
-  check(true, `경계 동점 확정: 저지1 ${tiesFound[0]}번, 저지2 ${tiesFound[1]}번`);
+  await Promise.all(J.map(j => judgeFinish(j)));
+  A = await adminState();
+  if (A.phase === 1) {
+    const rows = R.overallRanks(A);
+    const [run] = R.cutoffTies(rows, MODE);
+    check(!!run, '경계 동점은 관제 확정까지 팀 공개 대기');
+    await api('tieMove', { id: rows[run.s].id, other: rows[run.s + 1].id });
+    A = await adminState();
+    await api('next', { confirmedOrder: R.overallRanks(A).map(r => r.id) });
+  }
   { const AA = await adminState(); J.forEach((jp, k) => { const ji = jp.S().ji, srv = AA.judges[ji].scores, want = JSON.parse(jp.want || '{}'); const diff = Object.keys({ ...srv, ...want }).filter(id => srv[id] !== want[id]); check(!diff.length, `저지${k + 1} 화면에 마지막으로 보인 점수 = 서버에 저장된 점수 (${Object.keys(want).length}명)`, diff.slice(0, 5).map(id => `${id}: 화면 ${want[id]} · 서버 ${srv[id]}`).join(', ')); }); }
   await tryWait(() => ph.every(p => p === sleeper || p.S().phase === 2), 8000);
   A = await adminState();
-  check(A.phase === 2, '두 저지 제출 → 팀 편성 자동 공개');
+  check(A.phase === 2, '전체 순위 확정 → 팀 편성 공개');
   sleeper.doc.visibilityState = 'visible'; await sleeper.fire('visibilitychange', {});
   check(await tryWait(() => sleeper.S().phase === 2, 6000), `${sleeper.label}: 화면이 꺼져 연결이 끊겼다가 다시 켜면 최신 화면으로 따라옴`);
 
   /* 3. 팀 편성 검증 */
   section('3. 팀 편성 — 점수 순 A/B/C');
-  const o = R.interleave(A.judges.map(j => j.ranks)); const T = A.teams.length;
+  const o = R.overallRanks(A); const T = A.teams.length;
   const tierOf = new Map(o.map((x, k) => [x.id, k < T ? 'A' : k < 2 * T ? 'B' : 'C']));
   const plan = R.teamPlan(N, MODE);
   check(T === plan.T, `팀 ${T}개 (${A.teams.map(t => t.m.length).join('')})`);

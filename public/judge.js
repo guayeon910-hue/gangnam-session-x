@@ -6,41 +6,81 @@ let code = QC || localStorage.getItem(JK) || '', jkey = QC ? '' : localStorage.g
 const keep = (c, k) => { if (!QC) { localStorage.setItem(JK, c); if (k) localStorage.setItem(KK, k); else localStorage.removeItem(KK); } };
 const forget = () => { code = ''; jkey = ''; if (!QC) { localStorage.removeItem(JK); localStorage.removeItem(KK); } Net.extra = {}; };
 
-/* 점수 보내기: 데이터(LTE) 접속에서는 요청 순서가 바뀌거나 끊길 수 있어서
-   - PEND: 아직 못 보낸 점수 (참가자 id → 점수, null은 지우기). 한 번에 모아 한 요청으로, 앞 요청이 끝난 뒤에만 다음을 보냄
-     → +를 빠르게 눌러도 마지막 점수가 남음. 연결이 끊기면 2초마다 다시 보내고, 새로고침해도 이 휴대폰에 남아 있다가 다시 보냄
-   - SENT: 보냈지만 서버 화면에 아직 안 나타난 점수. 그사이 늦게 온 옛 화면 때문에 점수가 잠깐 사라져 보이지 않게 유지 */
-const PEND = new Map(), SENT = new Map(); let sending = false, pendLoaded = false;
-const PK = () => 'gsx_pend_' + code;
-const savePend = () => { try { if (!code) return; if (PEND.size) localStorage.setItem(PK(), JSON.stringify([...PEND])); else localStorage.removeItem(PK()); } catch (_) {} };
-const loadPend = () => { try { JSON.parse(localStorage.getItem(PK()) || '[]').forEach(([id, v]) => { if (!PEND.has(id)) PEND.set(id, v); }); } catch (_) {} };
+/* 대회·저지별 전송 대기열. 입력 당시의 점수 버전을 재전송할 때도 그대로 쓴다. */
+const PEND = new Map(), SENT = new Map();
+let queueKey = '', generation = 0, sending = false;
+const savePend = () => {
+  if (!queueKey) return;
+  try {
+    if (PEND.size) localStorage.setItem(queueKey, JSON.stringify([...PEND]));
+    else localStorage.removeItem(queueKey);
+  } catch (_) {}
+};
+const switchQueue = key => {
+  if (queueKey === key) return;
+  generation++; queueKey = key; sending = false; PEND.clear(); SENT.clear();
+  if (key) {
+    try { for (const [id, edit] of JSON.parse(localStorage.getItem(key) || '[]')) PEND.set(id, edit); } catch (_) {}
+  }
+};
+const displayValue = (j, id, value) => {
+  if (value === null) delete j.scores[id]; else j.scores[id] = value;
+};
 const overlay = () => {
-  const j = S && S.ji != null && S.judges[S.ji]; if (!j || !j.scores) return; const now = Date.now();
-  SENT.forEach((x, id) => {
-    const cur = j.scores[id];
-    if ((x.v == null ? cur == null : cur === x.v) || now - x.at > 10000) SENT.delete(id); // 서버에 반영된 것이 보이면 끝
-    else if (x.v == null) delete j.scores[id]; else j.scores[id] = x.v;
+  if (S.ji == null) return;
+  const j = S.judges[S.ji];
+  SENT.forEach((edit, id) => {
+    if ((j.revisions[id] || 0) >= edit.revision) SENT.delete(id);
+    else { j.revisions[id] = edit.revision; displayValue(j, id, edit.value); }
   });
-  PEND.forEach((v, id) => { if (v == null) delete j.scores[id]; else j.scores[id] = v; });
+  PEND.forEach((edit, id) => displayValue(j, id, edit.value));
 };
 const flushScores = async () => {
-  if (sending) return; sending = true;
-  while (PEND.size) {
-    const list = [...PEND];
-    const x = await post('scores', { list });
-    if (x.net) { render(); await sleepMs(2000); continue; } // 연결 실패: 같은 점수를 다시 보냄 (서버는 같은 값을 다시 받아도 그대로)
-    list.forEach(([id, v]) => { if (PEND.get(id) === v) { PEND.delete(id); if (!x.err) SENT.set(id, { v, at: Date.now() }); } }); // 보내는 동안 또 바뀌었으면 새 점수를 이어서 보냄
-    if (x.err) { toast(x.err); list.forEach(([id]) => PEND.delete(id)); }
-    savePend();
-  }
-  sending = false; render();
+  if (sending || !queueKey || S.phase !== 1 || S.judges[S.ji].submitted) return;
+  const epoch = generation, eventId = S.eventId;
+  sending = true;
+  try {
+    while (epoch === generation) {
+      const edits = [...PEND].filter(([, edit]) => !edit.conflict);
+      if (!edits.length) break;
+      const list = edits.map(([id, e]) => [id, e.value, e.revision]);
+      let x;
+      do {
+        x = await post('scores', { eventId, list });
+        if (epoch !== generation) return;
+        if (x.net || x.status === 503) {
+          if (x.err) toast(x.err);
+          await sleepMs(2000);
+          if (epoch !== generation) return;
+        }
+      } while (x.net || x.status === 503);
+      if (x.conflict) {
+        const edit = PEND.get(x.conflict.id);
+        if (edit) edit.conflict = x.conflict;
+      } else if (x.err) {
+        toast(x.err);
+        for (const [id, edit] of edits) if (PEND.get(id) === edit) PEND.delete(id);
+        reconnect();
+      } else {
+        for (const [id, edit] of edits) {
+          const revision = x.j.revisions[id], next = PEND.get(id);
+          SENT.set(id, { value: edit.value, revision });
+          if (next === edit) PEND.delete(id);
+          else if (next) next.revision = revision;
+        }
+        overlay();
+      }
+      savePend(); render();
+    }
+  } finally { if (epoch === generation) sending = false; }
 };
 
 const start = () => {
   Net.extra = code ? { c: code, ...(jkey ? { k: jkey } : {}) } : {};
   connect('role=j&c=' + encodeURIComponent(code) + (jkey ? '&k=' + jkey : ''), s => {
     setS(s);
-    if (s.ji != null && !pendLoaded) { pendLoaded = true; loadPend(); if (PEND.size) flushScores(); }
+    switchQueue(s.ji == null ? '' : `gsx_scores_${s.eventId}_${s.ji}_${QC ? 'paper' : 'phone'}`);
+    if (PEND.size) flushScores();
     overlay();
     if (code && s.ji == null) { forget(); jerr = '코드가 바뀌었거나 맞지 않습니다. 다시 입력하세요'; }
     render();
@@ -57,72 +97,100 @@ const login = () => `<h3 style="margin-top:4px">저지 입장</h3><form id="jFor
 
 const scoreRow = p => {
   const v = J().scores[p.id];
+  // paint가 입력 중인 숫자를 보존할 때 그 숫자를 편집하기 시작한 버전도 보존한다.
+  const active = document.activeElement;
+  const revision = active?.id === 'sc' + p.id && active.dataset.event === S.eventId
+    ? Number(active.dataset.revision) : J().revisions[p.id] || 0;
   return `<div class="srow${v != null ? ' done' : ''}">${face(p.ch)}<div>${who(p)}<div class="meta">${heat(p)}그룹 ${pad(p.no)}번</div></div>
-  <div class="stp"><button type="button" data-act="sc" data-id="${p.id}" data-d="-1" aria-label="${esc(p.dn)} 점수 내리기">−</button><input id="sc${p.id}" data-live data-id="${p.id}" class="${v != null ? 'set' : ''}" type="number" inputmode="decimal" step="${st().scoreStep}" min="${st().scoreMin}" max="${st().scoreMax}" value="${v != null ? v : ''}" placeholder="—" aria-label="${esc(p.dn)} 점수"><button type="button" data-act="sc" data-id="${p.id}" data-d="1" aria-label="${esc(p.dn)} 점수 올리기">+</button></div></div>`;
+  <div class="stp"><button type="button" data-act="sc" data-id="${p.id}" data-d="-1" aria-label="${esc(p.dn)} 점수 내리기">−</button><input id="sc${p.id}" data-live data-id="${p.id}" data-event="${esc(S.eventId)}" data-revision="${revision}" class="${v != null ? 'set' : ''}" type="number" inputmode="decimal" step="${st().scoreStep}" min="${st().scoreMin}" max="${st().scoreMax}" value="${v != null ? v : ''}" placeholder="—" aria-label="${esc(p.dn)} 점수"><button type="button" data-act="sc" data-id="${p.id}" data-d="1" aria-label="${esc(p.dn)} 점수 올리기">+</button></div></div>`;
 };
 
 const rankList = (live) => {
-  const j = J(); const sorted = live ? Rr.judgeSorted(j.scores, j.order) : j.ranks; const cuts = Rr.cutsFor(S, S.ji);
-  const runs = live ? Rr.tieRuns(sorted, j.scores, cuts) : [];
-  const tierName = k => (k < cuts[0] ? 'lead' : k < cuts[1] ? 'mid' : 'van');
-  let h = ''; const scored = sorted.filter(id => j.scores[id] != null).length;
-  sorted.forEach((id, k) => {
+  const j = J(); const sorted = live ? Rr.judgeSorted(j.scores, j.order) : j.ranks;
+  const scored = sorted.filter(id => j.scores[id] != null).length;
+  let h = sorted.map((id, k) => {
     const p = P(id), v = j.scores[id];
-    if (k === cuts[0]) h += `<div class="cut">↑ A조 ${cuts[0]}명 · B조 ↓</div>`;
-    if (k === cuts[1]) h += `<div class="cut">↑ B조 ${cuts[1] - cuts[0]}명 · C조 ↓</div>`;
-    const run = runs.find(r => k >= r.s && k <= r.e);
-    h += `<div class="rrow${run && !j.tieOk.includes(run.key) ? ' tie' : ''}"><span class="rk">${v != null ? k + 1 : '·'}</span>${face(p.ch)}<span>${who(p)}</span><span class="sc">${fmtScore(v)}</span>${run ? `<span class="mv"><button data-act="tm" data-id="${id}" data-d="-1" aria-label="위로"${k === run.s ? ' disabled' : ''}>▲</button><button data-act="tm" data-id="${id}" data-d="1" aria-label="아래로"${k === run.e ? ' disabled' : ''}>▼</button></span>` : (v != null ? tagFor(tierName(k)) : '<span></span>')}</div>`;
-    if (run && k === run.e) h += j.tieOk.includes(run.key) ? `<div class="tiebox">동점 ${run.e - run.s + 1}명 순서 확정됨 ✓ <span class="small">(▲▼로 바꿀 수 있습니다)</span></div>` : `<div class="tiebox">${fmtScore(run.v)}점 동점 ${run.e - run.s + 1}명이 조 경계에 걸려 있습니다. ▲▼로 순서를 정하고 확정하세요.<button class="btn or full" data-act="tok" data-key="${run.key}">이 순서로 확정</button></div>`;
-  });
+    const ti = S.phase >= 2 ? teamOf(id) : -1;
+    return `<div class="rrow"><span class="rk">${v != null ? k + 1 : '·'}</span>${face(p.ch)}<span>${who(p)}</span><span class="sc">${fmtScore(v)}</span>${ti >= 0 ? tagFor(roleOf(S.teams[ti], id)) : ''}</div>`;
+  }).join('');
   if (live && scored < sorted.length) h = `<p class="small">채점한 ${scored}명 기준 순위입니다. 점수 없는 참가자는 맨 아래에 있습니다.</p>` + h;
   return h;
 };
 
 const render = () => {
   if (!S) return;
+  const active = document.activeElement;
+  if (active?.dataset.editing && active.dataset.event === S.eventId &&
+      S.ji != null && S.phase === 1 && !J().submitted) return;
   const pb = $('pb');
   if (S.ji == null) { paint(pb, login()); return; }
   const j = J(), list = myList(), N = list.length;
   let h = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div><div class="small">${esc(j.name)} 심사 · 배정 ${N}명</div><b style="font-size:20px">${esc(j.name)} 저지</b></div><button class="btn" data-act="jout">나가기</button></div>`;
   if (S.phase === 0) { paint(pb, h + `<div class="box">참가 등록 중입니다. 등록이 마감되면 채점이 열립니다. 지금 배정된 참가자를 미리 볼 수 있습니다.</div><div style="margin-top:10px">${byHeat(list, p => `<div class="jrow">${'<span class="rk">·</span>'}${face(p.ch)}<span>${who(p)}</span><span class="small">${heat(p)}그룹<br>${pad(p.no)}번</span></div>`)}</div>`); return; }
   if (!j.submitted && S.phase === 1) {
-    const done = list.filter(p => j.scores[p.id] != null).length; const cuts = Rr.cutsFor(S, S.ji);
-    h += `<div class="box">점수 ${st().scoreMin}~${st().scoreMax}점 (${st().scoreStep}점 단위) · 채점 <b>${done}/${N}</b><br><span class="small">점수 순으로 A조 ${cuts[0]}명 · B조 ${cuts[1] - cuts[0]}명 · C조 ${N - cuts[1]}명이 됩니다. A조가 리더입니다.</span></div>`;
-    h += `<div class="jtabs"><button class="${TAB === 'score' ? 'on' : ''}" data-act="tab" data-t="score">채점</button><button class="${TAB === 'rank' ? 'on' : ''}" data-act="tab" data-t="rank">순위 · 조 확인</button></div>`;
+    const done = list.filter(p => j.scores[p.id] != null).length;
+    h += `<div class="box">점수 ${st().scoreMin}~${st().scoreMax}점 (${st().scoreStep}점 단위) · 채점 <b>${done}/${N}</b><br><span class="small">두 저지의 점수를 합쳐 전체 순위로 A·B·C조를 정합니다.</span></div>`;
+    h += `<div class="jtabs"><button class="${TAB === 'score' ? 'on' : ''}" data-act="tab" data-t="score">채점</button><button class="${TAB === 'rank' ? 'on' : ''}" data-act="tab" data-t="rank">내 담당 순위</button></div>`;
     h += TAB === 'score' ? byHeat(list, scoreRow) : rankList(true);
-    const block = PEND.size ? `점수 전송 중 ${PEND.size}건 · 연결되면 자동으로 보냅니다` : Rr.submitBlock(S, S.ji, j);
+    for (const [id, edit] of PEND) {
+      if (!edit.conflict) continue;
+      h += `<div class="box or"><b>${who(P(id))} · 점수 충돌</b><p>다른 화면에서 점수를 바꿨습니다. 적용할 점수를 선택하세요.</p><button class="btn" data-act="useSaved" data-id="${id}">저장된 점수 ${fmtScore(edit.conflict.value)}</button> <button class="btn" data-act="useMine" data-id="${id}">내 입력 ${fmtScore(edit.value)}</button></div>`;
+    }
+    const block = [...PEND.values()].some(edit => edit.conflict) ? '충돌한 점수를 먼저 확인하세요' : PEND.size ? `점수 전송 중 ${PEND.size}건 · 연결되면 자동으로 보냅니다` : Rr.submitBlock(S, S.ji, j);
     h += `<div class="sticky-sub">${block ? `<div class="small" style="margin-bottom:6px;color:var(--or2)">${esc(block)}</div>` : ''}<button class="btn or full" data-act="jsubmit"${block ? ' disabled' : ''}>순위 제출</button></div>`;
     paint(pb, h); return;
   }
   const lst = j.ranks ? rankList(false) : '';
-  if (S.phase === 1) h += `<div class="box or">제출 완료 · 다른 저지가 제출하면 조 편성이 자동으로 공개됩니다</div><div style="margin-top:10px">${lst}</div>`;
+  if (S.phase === 1) h += `<div class="box or">제출 완료 · 전체 점수 순위에 따라 팀을 편성합니다</div><div style="margin-top:10px">${lst}</div>`;
   else if (S.phase === 2) h += `<div class="box or">조 편성이 공개되었습니다</div><div style="margin-top:10px">${lst}</div>`;
   else if (S.phase === 3) h += `<h3>대진 추첨 진행</h3>${bracket('view', null, true)}<details id="dl"><summary class="small">내 순위 제출 내역</summary>${lst}</details>`;
   else if (S.phase === 4) h += `<div class="pvs" style="margin-top:12px">${vsCard(false)}</div>${bracket('view')}<details id="dl"><summary class="small">내 순위 제출 내역</summary>${lst}</details>`;
   paint(pb, h); FL = null;
 };
 
-const setScore = (id, v) => {
+const setScore = (id, v, revision = J().revisions[id] || 0) => {
   const j = J(); if (v == null) delete j.scores[id]; else j.scores[id] = v;
-  PEND.set(id, v); savePend(); render(); flushScores();
+  const old = PEND.get(id);
+  PEND.set(id, { value: v, revision: old?.revision ?? revision, conflict: old?.conflict }); savePend(); render(); flushScores();
 };
 
 document.addEventListener('click', async e => {
   const b = e.target.closest('[data-act]'); if (!b || b.disabled) return; const a = b.dataset.act, d = b.dataset;
-  if (a === 'jout') { if (PEND.size && !confirm(`아직 서버에 못 보낸 점수 ${PEND.size}건이 있습니다. 나가면 사라집니다. 나갈까요?`)) return; PEND.clear(); SENT.clear(); savePend(); pendLoaded = false; if (QC) { window.close(); return; } forget(); jerr = ''; start(); return; }
+  if (a === 'useSaved' || a === 'useMine') {
+    const id = +d.id, edit = PEND.get(id);
+    if (!edit?.conflict) return;
+    const { value, revision } = edit.conflict;
+    if (a === 'useMine') { edit.revision = revision; delete edit.conflict; }
+    else {
+      PEND.delete(id); SENT.delete(id);
+      if ((J().revisions[id] || 0) <= revision) { J().revisions[id] = revision; displayValue(J(), id, value); }
+      reconnect();
+    }
+    savePend(); render(); flushScores(); return;
+  }
+  if (a === 'jout') { if (PEND.size && !confirm(`아직 서버에 못 보낸 점수 ${PEND.size}건이 있습니다. 나가면 사라집니다. 나갈까요?`)) return; PEND.clear(); SENT.clear(); savePend(); switchQueue(''); if (QC) { window.close(); return; } forget(); jerr = ''; start(); return; }
   if (a === 'tab') { TAB = d.t; render(); window.scrollTo(0, 0); return; }
   if (a === 'sc') { const id = +d.id, cur = J().scores[id]; setScore(id, cur == null ? mid() : snap(cur + (+d.d) * st().scoreStep)); return; }
-  if (a === 'tm') { send('tieMove', { id: +d.id, dir: +d.d }); return; }
-  if (a === 'tok') { send('tieOk', { key: d.key }); return; }
-  if (a === 'jsubmit') { if (confirm('제출하면 고칠 수 없습니다. 순위를 제출할까요?')) { if (await send('submit')) toast('제출했습니다', true); } }
+  if (a === 'jsubmit') { if (confirm('제출하면 고칠 수 없습니다. 순위를 제출할까요?')) { if (await send('submit', { eventId: S.eventId })) toast('제출했습니다', true); } }
+});
+document.addEventListener('input', e => {
+  if (e.target.matches('input[data-live]')) e.target.dataset.editing = '1';
+});
+document.addEventListener('focusout', e => {
+  if (e.target.dataset.editing) {
+    delete e.target.dataset.editing;
+    setTimeout(render, 0);
+  }
 });
 document.addEventListener('change', e => {
   const n = e.target; if (!n.id || !n.id.startsWith('sc')) return;
-  const id = +n.dataset.id, raw = n.value.trim();
-  if (raw === '') return setScore(id, null);
+  delete n.dataset.editing;
+  const id = +n.dataset.id, raw = n.value.trim(), revision = Number(n.dataset.revision);
+  if (n.dataset.event !== S.eventId) return;
+  if (raw === '') return setScore(id, null, revision);
   const v = +raw; if (!isFinite(v) || v < st().scoreMin || v > st().scoreMax) { toast(`${st().scoreMin}~${st().scoreMax}점 사이로 입력하세요`); n.value = J().scores[id] != null ? J().scores[id] : ''; return; }
   const sv = snap(v); if (Math.abs(sv - v) > 1e-9) toast(`${st().scoreStep}점 단위라서 ${fmtScore(sv)}점으로 맞췄습니다`);
-  n.blur(); setScore(id, sv);
+  n.blur(); setScore(id, sv, revision);
 });
 /* Enter: 저장하고 다음 사람 칸으로 (종이 심사표 보고 연달아 입력) */
 document.addEventListener('keydown', e => {

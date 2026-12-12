@@ -68,7 +68,7 @@ const phMe = () => {
   if (S.phase <= 1) {
     if (SPIN) h += `<div class="box or spin"><div class="small">심사 배정 중…</div><div style="display:flex;gap:18px;align-items:end;margin-top:6px"><div><div class="small">그룹</div><div class="bignum" id="spG">1</div></div><div><div class="small">번호</div><div class="bignum" id="spN">01</div></div><div><div class="small">심사</div><b id="spJ">${esc(jName(0))} 저지</b></div></div></div>`;
     else h += `<div class="box or"><div class="small">등록 완료</div><div style="display:flex;gap:18px;align-items:end;margin-top:6px"><div><div class="small">그룹</div><div class="bignum">${heat(me)}</div></div><div><div class="small">번호</div><div class="bignum">${pad(me.no)}</div></div><div><div class="small">심사</div><b>${esc(jName(me.grp))} 저지</b></div></div></div>`;
-    h += `<div class="box">${S.phase === 0 ? '참가 등록이 끝나면 예선 심사가 시작됩니다. 이 화면을 열어 두면 진행에 따라 바로 바뀝니다.' : (S.judges[me.grp] && S.judges[me.grp].submitted ? `${esc(jName(me.grp))} 저지가 심사를 마쳤습니다. ${S.judges.filter(j => !j.submitted).map(j => esc(j.name)).join(' · ')} 저지 심사가 끝나면 이 화면에 내 팀이 표시됩니다.` : `${esc(jName(me.grp))} 저지가 심사 중입니다. 두 저지의 점수가 나오면 이 화면에 내 팀이 표시됩니다.`)}</div>`;
+    h += `<div class="box">${S.phase === 0 ? '참가 등록이 끝나면 예선 심사가 시작됩니다. 이 화면을 열어 두면 진행에 따라 바로 바뀝니다.' : (S.judges.every(j => j.submitted) ? '채점이 끝났습니다. 운영진이 전체 순위를 확정하면 내 팀이 표시됩니다.' : S.judges[me.grp] && S.judges[me.grp].submitted ? `${esc(jName(me.grp))} 저지가 심사를 마쳤습니다. ${S.judges.filter(j => !j.submitted).map(j => esc(j.name)).join(' · ')} 저지 심사가 끝나면 이 화면에 내 팀이 표시됩니다.` : `${esc(jName(me.grp))} 저지가 심사 중입니다. 두 저지의 점수가 나오면 이 화면에 내 팀이 표시됩니다.`)}</div>`;
     return h;
   }
   h += `<h3>내 팀 · ${esc(T.name)}</h3>`;

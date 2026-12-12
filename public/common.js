@@ -223,7 +223,7 @@ const post = async (type, data = {}) => {
   try {
     const r = await fetch('/api/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type, ...Net.extra, ...data }), signal: ac.signal });
     const j = await r.json().catch(() => ({}));
-    return r.ok ? { j } : { err: j.error || '오류가 났습니다' };
+    return r.ok ? { j } : { err: j.error || '오류가 났습니다', status: r.status, conflict: j.conflict };
   } catch (e) { return { net: true }; }
   finally { clearTimeout(tm); }
 };

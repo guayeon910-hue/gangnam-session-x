@@ -3,6 +3,20 @@
 let ADMIN = false;
 const stepsHtml = () => Rr.PHASES.map((n, i) => `<li class="${i === S.phase ? 'on' : i < S.phase ? 'done' : ''}"><em>${i + 1}</em>${n}</li>`).join('');
 
+const overallTable = () => {
+  const rows = Rr.overallRanks(S), { T } = Rr.teamPlan(rows.length, S.settings.extra);
+  const ready = S.judges.every(j => j.submitted);
+  const runs = ready && S.phase === 1 ? Rr.cutoffTies(rows, S.settings.extra) : [];
+  const body = rows.map(({ id, score }, i) => {
+    const run = runs.find(r => r.s <= i && i <= r.e);
+    const move = (next, label) => `<button data-act="globalMove" data-id="${id}" data-other="${rows[next].id}">${label}</button>`;
+    const controls = run ? (i > run.s ? move(i - 1, '▲') : '') + (i < run.e ? move(i + 1, '▼') : '') : '';
+    const cut = i === T ? 'B조' : i === 2 * T ? 'C조' : i === 0 ? 'A조' : '';
+    return (cut ? `<div class="cut">${cut}</div>` : '') + `<div class="rrow"><span class="rk">${score == null ? '·' : i + 1}</span>${face(P(id).ch)}<span>${who(P(id))}</span><span class="sc">${fmtScore(score)}</span><span>${controls}</span></div>`;
+  }).join('');
+  return `<h3>전체 점수 순위${ready ? '' : ' · 채점 중'}</h3>${runs.length ? '<p class="box or">조 경계에 동점자가 있습니다. 두 저지가 협의한 순서대로 ▲▼를 눌러 정렬한 뒤 「조 편성 공개」를 눌러 확정하세요.</p>' : ''}<div class="rows">${body}</div>`;
+};
+
 const scr = [
   () => {
     const url = S.url + '/'; const last = S.lastNew != null ? P(S.lastNew) : null; const man = S.people.filter(p => p.manual).length;
@@ -17,22 +31,19 @@ const scr = [
   },
   () => {
     const { T } = Rr.teamPlan(S.people.length, S.settings.extra);
-    if (!ADMIN) return `<h2>예선 심사</h2><p class="lead">저지가 휴대폰으로 채점하고 있습니다. 점수 순으로 A조(리더) · B조(메인) · C조(서브)가 나뉘고, 두 저지가 모두 제출하면 팀 편성이 공개됩니다.</p>
+    if (!ADMIN) return `<h2>예선 심사</h2><p class="lead">저지가 휴대폰으로 채점하고 있습니다. 점수 순으로 A조(리더) · B조(메인) · C조(서브)가 나뉘고, 전체 순위와 경계 동점 순서가 확정되면 팀을 공개합니다.</p>
       <div class="judges">${S.judges.map((j, ji) => { const list = S.people.filter(p => p.grp === ji); const pct = list.length ? Math.round(j.n / list.length * 100) : 0;
         return `<div class="jc"><header><h3>${esc(j.name)} 저지 · ${list.length}명</h3><span class="tag${j.submitted ? ' L' : ''}">${j.submitted ? '제출 완료' : j.n ? '채점 중' : '대기'}</span></header><div class="prog"><i style="width:${j.submitted ? 100 : pct}%"></i></div><div class="mini">${byHeat(list, p => `<div class="mrow">${face(p.ch)}<span>${who(p)}</span><span class="rn">${pad(p.no)}</span></div>`)}</div></div>`; }).join('')}</div>`;
     return `<h2>예선 심사 진행 중</h2><p class="lead">운영진 전용 화면입니다. 점수와 저지 코드가 보이니 프로젝터에는 「송출 화면」을 띄우세요.</p>
     <p class="plan" style="margin:-8px 0 14px">${planText(S.people.length, S.settings.extra)} · A조 ${T}명 · B조 ${T}명 · C조 ${S.people.length - 2 * T}명</p>
     <div class="judges">${S.judges.map((j, ji) => {
-      const list = S.people.filter(p => p.grp === ji); const cuts = Rr.cutsFor(S, ji);
-      const sorted = j.submitted ? j.ranks : Rr.judgeSorted(j.scores, j.order);
-      const rows = sorted.map((id, k) => { const p = P(id), v = j.scores[id]; const tr = k < cuts[0] ? 'lead' : k < cuts[1] ? 'mid' : 'van';
-        return `${k === cuts[0] ? '<div class="cut">A ↑ · B ↓</div>' : ''}${k === cuts[1] ? '<div class="cut">B ↑ · C ↓</div>' : ''}<div class="row${j.submitted && k < cuts[0] ? ' top' : ''}"><span class="n">${v != null ? k + 1 : '·'}</span>${face(p.ch)}<span>${who(p)} <span class="rn">${heat(p)}그룹 ${pad(p.no)}번</span> <span class="score-mini">${fmtScore(v)}</span></span>${v != null ? tagFor(tr) : '<span></span>'}</div>`; }).join('');
-      return `<div class="jc"><header><h3>${esc(j.name)} 저지 · ${list.length}명</h3><span class="code">CODE ${esc(j.code)}</span>${j.submitted ? '' : `<button class="btn" data-act="paper" data-j="${ji}" title="이 노트북에서 ${esc(j.name)} 저지 채점 화면을 엽니다">종이 점수 입력 ↗</button>`}<span class="tag${j.submitted ? ' L' : ''}">${j.submitted ? '제출 완료' : j.n ? `채점 중 ${j.n}/${list.length}` : '대기'}</span></header><div class="rows">${rows}</div>${j.submitted ? `<div class="actions"><button class="btn" data-act="uns" data-j="${ji}">제출 취소 (다시 채점하게 열기)</button></div>` : ''}</div>`;
-    }).join('')}</div>`;
+      const list = S.people.filter(p => p.grp === ji);
+      return `<div class="jc"><header><h3>${esc(j.name)} 저지 · ${list.length}명</h3><span class="code">CODE ${esc(j.code)}</span>${j.submitted ? '' : `<button class="btn" data-act="paper" data-j="${ji}" title="이 노트북에서 ${esc(j.name)} 저지 채점 화면을 엽니다">종이 점수 입력 ↗</button>`}<span class="tag${j.submitted ? ' L' : ''}">${j.submitted ? '제출 완료' : j.n ? `채점 중 ${j.n}/${list.length}` : '대기'}</span></header>${j.submitted ? `<div class="actions"><button class="btn" data-act="uns" data-j="${ji}">제출 취소 (다시 채점하게 열기)</button></div>` : ''}</div>`;
+    }).join('')}</div>${overallTable()}`;
   },
   () => `<h2>팀 편성 공개</h2><p class="rule"><span><b>A 리더</b> 점수 상위</span><span><b>B 메인</b> 그다음</span><span><b>C 서브</b> 나머지</span><span>리더마다 B·C에서 한 명씩 무작위</span><span>리더는 휴대폰에서 팀 이름을 정하세요</span></p>
   <p class="plan" style="margin:-6px 0 14px">${S.teams.length}팀 · 이름 정한 팀 ${S.teams.filter(t => t.named).length}/${S.teams.length}</p>
-  <div class="teams">${S.teams.map((t, i) => `<div class="tc"><div class="hd${t.named ? '' : ' wait'}"><span class="tno px8">${pad(i + 1)}</span><b>${t.named ? esc(t.name) : '이름 정하는 중…'}</b>${ADMIN ? `<button class="tedit" data-act="tn" data-t="${i}" aria-label="${i + 1}팀 이름 입력">✎</button>` : ''}</div>${mems(t)}</div>`).join('')}</div>`,
+  <div class="teams">${S.teams.map((t, i) => `<div class="tc"><div class="hd${t.named ? '' : ' wait'}"><span class="tno px8">${pad(i + 1)}</span><b>${t.named ? esc(t.name) : '이름 정하는 중…'}</b>${ADMIN ? `<button class="tedit" data-act="tn" data-t="${i}" aria-label="${i + 1}팀 이름 입력">✎</button>` : ''}</div>${mems(t)}</div>`).join('')}</div>${ADMIN && S.tieOrder?.length ? overallTable() : ''}`,
   () => {
     const c = curPicker(); const cur = c >= 0 ? S.teams[c] : null; const by = Rr.byesLeft(S); const B0 = RN()[0];
     const ord = S.teams.map((t, i) => { const s2 = S.slots.indexOf(i); const st = s2 < 0 ? (i === c ? '선택 중' : '') : S.slots[s2 ^ 1] === -1 ? `${(s2 >> 1) + 1}경기 · 부전승` : `${(s2 >> 1) + 1}경기 · ${s2 % 2 ? '지명됨' : '직접 선택'}`; return `<div class="ord${i === c ? ' now' : ''}${s2 >= 0 ? ' done' : ''}"><span class="n">${i + 1}</span>${face(lead(t).ch)}<span>${esc(t.name)}${st ? ` <span class="tag${s2 < 0 ? ' L' : ''}">${st}</span>` : ''}<small>${memNames(t)}</small></span><span></span></div>`; }).join('');

@@ -124,10 +124,10 @@ const attendTool = () => {
     ${rest ? `<button class="btn" data-act="abAll" style="margin-top:8px">아직 등록 안 한 ${rest}명 모두 불참</button>` : ''}</details>`;
 };
 const printSheets = () => {
-  const O = location.origin, sz = preSize(), { T } = Rr.teamPlan(sz[0] + sz[1], S.settings.extra), cuts = Rr.judgeCuts(sz, T);
+  const O = location.origin;
   const row = r => `<tr><td class="n">${pad(r.no)}</td><td><b>${esc(r.d || r.n)}</b></td><td>${esc(r.n)}</td><td>${esc(r.g)}</td><td class="sc"></td><td class="memo"></td></tr>`;
   const sheet = g => { const L = S.roster.filter(r => r.grp === g).sort((a, b) => a.no - b.no);
-    return `<section><h1>강남세션 X · 예선 심사표</h1><h2>${esc(jName(g))} 저지 · ${L.length}명</h2><p class="info">점수 ${S.settings.scoreMin}~${S.settings.scoreMax}점 · 내 심사 상위 ${cuts[g][0]}명이 A조(리더), 그다음 ${cuts[g][1] - cuts[g][0]}명이 B조(메인)가 됩니다. 상위권은 같은 점수가 나오지 않게 매겨 주세요. (당일 불참 인원에 따라 조금 바뀔 수 있음)</p>
+    return `<section><h1>강남세션 X · 예선 심사표</h1><h2>${esc(jName(g))} 저지 · ${L.length}명</h2><p class="info">점수 ${S.settings.scoreMin}~${S.settings.scoreMax}점 · 두 저지의 점수를 전체 점수순으로 정렬해 A조(리더), B조(메인), C조(서브)를 정합니다.</p>
       ${[1, 2].map(h => { const H = L.filter(r => r.ht === h); return H.length ? `<h3>${h}그룹 · ${pad(H[0].no)}~${pad(H[H.length - 1].no)}번</h3><table><thead><tr><th>번호</th><th>댄서네임</th><th>본명</th><th>장르</th><th>점수</th><th>메모</th></tr></thead><tbody>${H.map(row).join('')}</tbody></table>` : ''; }).join('')}</section>`; };
   const order = `<section><h1>강남세션 X · 예선 순서 (운영진·MC용)</h1><div class="two">${[0, 1].map(g => `<div><h2>${esc(jName(g))} 저지</h2>${[1, 2].map(h => `<h3>${h}그룹</h3><ol>${S.roster.filter(r => r.grp === g && r.ht === h).sort((a, b) => a.no - b.no).map(r => `<li><span>${pad(r.no)}</span> ${esc(r.d || r.n)} <small>${esc(r.n)}</small></li>`).join('')}</ol>`).join('')}</div>`).join('')}</div></section>`;
   const w = window.open('', 'gsx-print'); if (!w) return toast('팝업이 막혔습니다. 주소창 오른쪽에서 팝업을 허용하세요');
@@ -166,13 +166,14 @@ const modal = () => {
 const NEXTL = ['예선 심사 시작 (등록 마감) ▶', '조 편성 공개 ▶', '대진 추첨 시작 ▶', '본선 시작 ▶', ''];
 const AUTOL = ['남은 자리 등록 채우기', '남은 저지 점수 자동 입력·제출', '빈 팀 이름 채우기', '남은 추첨 자동 진행', '다음 경기 결과 자동 입력'];
 const canNext = () => [S.people.length >= Rr.MIN_PEOPLE, S.judges.every(j => j.submitted), true, Rr.drawDone(S), false][S.phase];
-const why = () => [`최소 ${Rr.MIN_PEOPLE}명이 등록해야 예선 심사를 시작할 수 있습니다`, '두 저지가 모두 제출하면 팀 편성이 자동으로 공개됩니다', '', '모든 팀의 자리가 정해져야 본선을 시작할 수 있습니다', ''][S.phase];
+const why = () => [`최소 ${Rr.MIN_PEOPLE}명이 등록해야 예선 심사를 시작할 수 있습니다`, '두 저지가 점수를 제출하면 전체 순위를 확정합니다', '', '모든 팀의 자리가 정해져야 본선을 시작할 수 있습니다', ''][S.phase];
 
 const render = () => {
   if (!S) return;
   $('steps').innerHTML = stepsHtml();
   const ok = canNext();
-  $('ctl').innerHTML = `<button class="btn" data-act="prev"${S.phase ? '' : ' disabled'}>◀ 이전</button>${S.settings.rehearsal ? `<button class="btn" data-act="auto">${AUTOL[S.phase]}</button>` : ''}${S.phase < 4 ? `<button class="btn or" data-act="next"${ok ? '' : ' disabled'}>${NEXTL[S.phase]}</button>` : ''}<button class="btn" data-act="reset">처음부터</button>${!ok && S.phase < 4 ? `<div class="why">${why()}</div>` : ''}`;
+  const notice = S.storageError || (S.recovered && '백업에서 복구했습니다 · ' + S.recovered);
+  $('ctl').innerHTML = (notice ? `<div class="box or" role="status">${esc(notice)}</div>` : '') + `<button class="btn" data-act="prev"${S.phase ? '' : ' disabled'}>◀ 이전</button>${S.settings.rehearsal ? `<button class="btn" data-act="auto">${AUTOL[S.phase]}</button>` : ''}${S.phase < 4 ? `<button class="btn or" data-act="next"${ok ? '' : ' disabled'}>${NEXTL[S.phase]}</button>` : ''}<button class="btn" data-act="reset">처음부터</button>${!ok && S.phase < 4 ? `<div class="why">${why()}</div>` : ''}`;
   $('capR').innerHTML = `${S.phase + 1}단계 · ${Rr.PHASES[S.phase]} <button class="btn or" data-act="fs" style="min-height:0;padding:3px 10px;margin-left:8px">프로젝터 송출 화면 열기 ↗</button>`;
   $('screen').innerHTML = (S.show ? `<div class="showbar">프로젝터에 지금 <b>${S.show === 'judge' ? '저지쇼' : '마지막 화면'}</b>이 떠 있습니다 <button class="btn" data-act="showSet" data-m="">원래 진행 화면으로</button></div>` : '') + scr[S.phase]();
   paint($('tools'), tools());
@@ -213,12 +214,20 @@ document.addEventListener('click', async e => {
   const b = e.target.closest('[data-act]'); if (!b || b.disabled) return; const a = b.dataset.act, d = b.dataset;
   if (a === 'next') {
     if (S.phase === 0 && !confirm(`${S.people.length}명으로 등록을 마감하고 예선 심사를 시작할까요?\n${planText(S.people.length, S.settings.extra).replace(/<[^>]+>/g, '')}`)) return;
+    if (S.phase === 1) {
+      const rows = Rr.overallRanks(S);
+      if (Rr.cutoffTies(rows, S.settings.extra).length) {
+        if (confirm('두 저지가 합의한 동점 순서로 조 편성을 확정하고 공개할까요?')) send('next', { confirmedOrder: rows.map(r => r.id) });
+        return;
+      }
+    }
     send('next');
   }
   else if (a === 'prev') { if (confirm(S.phase === 2 ? '예선 심사 단계로 돌아갈까요?\n점수가 그대로면 다시 「조 편성 공개」를 눌렀을 때 지금과 같은 팀·팀 이름이 그대로 나옵니다.\n점수를 고치려면 돌아간 뒤 그 저지의 「제출 취소」를 누르세요 (점수가 바뀌면 B·C는 새로 무작위로 뽑힙니다).' : ['', '참가 등록 단계로 돌아갈까요?\n저지 점수는 그대로 남고, 두 저지의 제출만 취소됩니다 (다시 예선을 시작하면 이어서 채점).', '', '조 편성 단계로 돌아갈까요?\n지금까지의 대진 추첨이 모두 지워집니다. 팀과 팀 이름은 그대로입니다.', '대진 추첨 단계로 돌아갈까요?\n본선 경기 결과가 모두 지워집니다. 추첨한 대진은 그대로입니다.'][S.phase])) send('prev'); }
   else if (a === 'reset') { if (prompt('참가자·점수·팀·대진을 모두 지웁니다 (설정과 명단은 유지, 지우기 전 자동 백업).\n계속하려면 「초기화」를 입력하세요') === '초기화') send('reset'); }
   else if (a === 'auto') send('auto');
   else if (a === 'fs') window.open('/screen', 'gsx-screen', 'popup,width=1280,height=760');
+  else if (a === 'globalMove') send('tieMove', { id: +d.id, other: +d.other });
   else if (a === 'uns') { if (confirm(`${S.judges[+d.j].name} 저지의 제출을 취소하고 다시 채점하게 할까요?`)) send('unsubmit', { j: +d.j }); }
   else if (a === 'tn') { const t = S.teams[+d.t]; const v = prompt(`${t.name} 팀 이름 (리더 대신 입력)`, t.named ? t.name : ''); if (v && v.trim()) send('teamName', { team: +d.t, name: v.trim() }); }
   else if (a === 'pm') send('pickMatch', { m: +d.m });

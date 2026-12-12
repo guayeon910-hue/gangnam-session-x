@@ -23,6 +23,7 @@ const pickData = () => {
 };
 const DATA = pickData();
 if (F.isSea) process.title = '강남세션 X 대회 서버 · 이 창을 닫으면 꺼집니다';
+const { loadState, writeAtomic } = require('./lib/state-store');
 const FILE = path.join(DATA, 'state.json');
 const TNAMES = ['사당 불도저', '월수 야간반', '역삼 회오리', '헤드스핀 연구소', '강남 바닥청소', '풋워크 공장', '프리즈 동호회', '논현 번개', '선릉 스윕', '교대 백락', '양재 에어트랙', '신논현 크루', '서초 무한루프', '삼성 체어맨', '도곡 브레이커스', '청담 플로어'];
 
@@ -34,11 +35,11 @@ const defaults = () => ({
 const code4 = () => String(crypto.randomInt(1000, 10000));
 const newCodes = () => { const a = code4(); let b = code4(); while (b === a) b = code4(); return [a, b]; }; // 설치마다 다른 저지 코드
 const freshJudges = (old) => (old || newCodes().map((code, i) => ({ name: ['마리오', '파도'][i], code })))
-  .map(j => ({ name: j.name, code: j.code, title: j.title || '', line: j.line || '', img: j.img || null, keys: j.keys || [], scores: {}, order: [], tieOk: [], submitted: false, ranks: null }));
+  .map(j => ({ name: j.name, code: j.code, title: j.title || '', line: j.line || '', img: j.img || null, keys: j.keys || [], revisions: {}, scores: {}, order: [], submitted: false, ranks: null }));
 /* 마지막 화면 (캐스트·단체사진·뒤풀이): 현장에서 관제가 채움 */
 const defEnd = () => ({ cast: '호스트: ', photo: '단체사진 찍어요! 모두 무대 앞으로 모여 주세요', party: { on: false, name: '', time: '', addr: '', link: '' } });
 const fresh = (keep) => ({
-  v: 0, phase: 0, nextId: 0,
+  eventId: crypto.randomUUID(), v: 0, phase: 0, nextId: 0,
   settings: keep ? keep.settings : defaults(),
   roster: keep ? keep.roster.map(r => ({ ...r, ab: false })) : [],
   pre: keep ? !!keep.pre : false, // 전날 저지·번호 미리 배정 (명단에 grp·no·ht)
@@ -47,62 +48,48 @@ const fresh = (keep) => ({
   teams: [], slots: [], dm: null, res: [], lastNew: null, flash: null,
   recover: [], // 다른 브라우저로 다시 들어온 참가자의 내 화면 되찾기 요청 (관제가 승인)
 });
-let S;
-/* 진행 기록 불러오기. state.json이 깨졌으면(전원이 갑자기 꺼지는 등) 그 파일을 따로 남겨 두고
-   가장 최근의 성한 기록(.tmp · 자동 백업)으로 이어 감. 그냥 새로 시작하면 다음 저장 때 기록이 덮여 사라짐 */
-const readState = f => { const s = JSON.parse(fs.readFileSync(f, 'utf8')); if (!s || !Array.isArray(s.people) || !Array.isArray(s.judges)) throw new Error('형식이 다름'); return s; };
-const loadState = () => {
-  if (!fs.existsSync(FILE)) return null;
-  try { return readState(FILE); } catch (e) {
-    const keep = path.join(DATA, `state-깨짐-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
-    try { fs.copyFileSync(FILE, keep); } catch (_) {}
-    console.error(`\n  ※ 진행 기록(state.json)이 깨져 있습니다: ${e.message}\n     깨진 파일은 ${path.basename(keep)} 로 남겨 두었습니다.`);
-    let list = [];
-    try { list = fs.readdirSync(DATA).filter(n => n === 'state.json.tmp' || n === 'state.bak.json' || /^backup-.*\.json$/.test(n)).map(n => path.join(DATA, n)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs); } catch (_) {}
-    for (const f of list) { try { const s = readState(f); console.error(`     가장 최근의 성한 기록 ${path.basename(f)} 으로 이어 갑니다.\n`); return s; } catch (_) {} }
-    console.error('     이어 갈 성한 기록이 없어 처음 상태로 시작합니다.\n');
-    return null;
-  }
-};
-try {
-  S = loadState();
-  if (S) { S.settings = { ...defaults(), ...S.settings }; S.recover = S.recover || []; S.pre = !!S.pre; S.show = S.show || null; S.end = { ...defEnd(), ...(S.end || {}) }; S.judges.forEach(j => { j.title = j.title || ''; j.line = j.line || ''; j.img = j.img || null; j.keys = j.keys || []; }); console.log(`저장된 상태 불러옴 (${R.PHASES[S.phase]}, ${S.people.length}명)`); }
-} catch (_) { S = null; }
-if (!S) S = fresh();
+const loaded = loadState(DATA);
+let S = loaded.state || fresh();
+const needsInitialSave = !loaded.state || !S.eventId || !!loaded.recovered;
+S.eventId ||= crypto.randomUUID();
+S.settings = { ...defaults(), ...S.settings };
+S.recover ||= []; S.end = { ...defEnd(), ...S.end };
+for (const j of S.judges) { j.keys ||= []; j.revisions ||= {}; }
 
-/* 저장은 요청과 분리: 실패해도 진행은 계속되고 잠시 뒤 다시 시도
-   (Windows에서 백신·검색 색인이 파일을 잡고 있으면 rename이 가끔 막힘) */
-let saveT = null, lastBak = 0;
-const writeNow = () => {
-  saveT = null;
+let lastBak = 0, storageError = '';
+class StorageError extends Error {}
+const save = () => {
   const json = JSON.stringify(S);
   try {
     fs.mkdirSync(DATA, { recursive: true });
-    const tmp = FILE + '.tmp';
-    fs.writeFileSync(tmp, json);
-    try { fs.renameSync(tmp, FILE); } catch (_) { fs.writeFileSync(FILE, json); }
-    if (Date.now() - lastBak > 120000) { lastBak = Date.now(); try { fs.writeFileSync(path.join(DATA, 'state.bak.json'), json); } catch (_) {} } // 2분마다 한 벌 더 (기록이 깨져도 길어야 2분 전으로)
-  } catch (e) { console.error('저장 실패, 1초 뒤 다시 시도:', e.message); saveT = setTimeout(writeNow, 1000); }
+    writeAtomic(FILE, json);
+    storageError = '';
+  } catch (e) {
+    storageError = '대회 기록 저장 실패. 데이터 폴더의 여유 공간과 쓰기 권한을 확인하고 다시 시도하세요.';
+    console.error(storageError, e.message);
+    throw new StorageError(storageError);
+  }
+  if (Date.now() - lastBak > 120000) {
+    try { writeAtomic(path.join(DATA, 'state.bak.json'), json); lastBak = Date.now(); }
+    catch (e) { console.error('자동 백업 실패:', e.message); }
+  }
 };
-const save = () => { if (!saveT) saveT = setTimeout(writeNow, 150); };
-const flush = () => { if (saveT) { clearTimeout(saveT); writeNow(); } };
-process.on('SIGINT', () => { flush(); process.exit(0); });
-process.on('SIGTERM', () => { flush(); process.exit(0); });
-// 검은 창의 X 버튼(SIGHUP)·Ctrl+Break: 마지막 변경까지 저장하고 종료
-for (const sig of ['SIGHUP', 'SIGBREAK']) try { process.on(sig, () => { flush(); process.exit(0); }); } catch (_) {}
-/* 예상 못 한 오류 하나로 대회 중 서버가 꺼지지 않게: 기록만 남기고 계속 */
-process.on('uncaughtException', e => { console.error('예상 못 한 오류 (서버는 계속 돕니다):', e); try { flush(); } catch (_) {} });
-process.on('unhandledRejection', e => { console.error('예상 못 한 오류 (서버는 계속 돕니다):', e); });
 const backup = (tag = '') => {
   if (!S.people.length) return;
   const ts = new Date().toISOString().replace(/[:.]/g, '-');
   fs.mkdirSync(DATA, { recursive: true });
-  fs.writeFileSync(path.join(DATA, `backup-${ts}${tag}.json`), JSON.stringify(S));
+  writeAtomic(path.join(DATA, `backup-${ts}${tag}.json`), JSON.stringify(S));
 };
 const backupSafe = tag => { try { backup(tag); } catch (e) { console.error('백업 실패:', e.message); } };
 
 /* ---------- 도우미 ---------- */
 class E extends Error {}
+class ScoreConflict extends Error {
+  constructor(id, value, revision) {
+    super('다른 화면에서 점수를 수정했습니다');
+    this.conflict = { id, value, revision };
+  }
+}
 const err = m => { throw new E(m); };
 const clean = (v, n = 20) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
 const norm = v => String(v).replace(/\s/g, '').toLowerCase();
@@ -157,22 +144,31 @@ const lanUrl = () => {
   return `http://${host}:${PORT}`;
 };
 
+const prepareTieOrder = () => {
+  const ids = new Set(S.people.map(p => p.id));
+  const kept = (S.tieOrder || []).filter(id => ids.delete(id));
+  S.tieOrder = kept.concat(shuffle([...ids]));
+};
+const needsTieOrder = S.phase === 1 && !S.tieOrder;
+if (needsTieOrder) prepareTieOrder();
 const enterJudging = () => {
+  prepareTieOrder();
   S.judges.forEach((j, ji) => {
     const ids = group(ji);
-    const keep = j.order.filter(id => ids.includes(id));
-    j.order = keep.concat(shuffle(ids.filter(id => !keep.includes(id)))); // 같은 점수의 기본 순서는 무작위 (등록 순서가 유리하지 않게). 저지가 ▲▼로 바꿀 수 있음
+    j.order = S.tieOrder.filter(id => ids.includes(id));
     Object.keys(j.scores).forEach(k => { if (!ids.includes(+k)) delete j.scores[k]; });
-    j.submitted = false; j.ranks = null; j.tieOk = [];
+    j.submitted = false; j.ranks = null;
   });
 };
 const cryptoRnd = () => crypto.randomInt(2 ** 32) / 2 ** 32;
-const buildKey = () => JSON.stringify([S.settings.extra, S.judges.map(j => j.ranks)]);
+const buildKey = () => JSON.stringify([S.settings.extra, R.overallRanks(S).map(r => r.id)]);
 const makeTeams = () => {
+  const ranked = R.overallRanks(S);
+  S.judges.forEach((j, ji) => { j.ranks = ranked.filter(row => row.j === ji).map(row => row.id); });
   const L = S.lastBuild; delete S.lastBuild;
   if (L && L.key === buildKey()) S.teams = L.teams; // 「이전」으로 왔다가 순위가 그대로면 같은 팀·이름 그대로 (다시 뽑지 않음)
   else {
-    S.teams = R.buildTeams(S.judges.map(j => j.ranks), S.settings.extra, cryptoRnd); // 리더마다 B·C에서 무작위 한 명씩
+    S.teams = R.buildTeams(ranked, S.settings.extra, cryptoRnd); // 리더마다 B·C에서 무작위 한 명씩
     if (L) S.teams.forEach(t => { const o = L.teams.find(x => x.named && x.m[0] === t.m[0]); if (o && !S.teams.some(x => x.name === o.name)) { t.name = o.name; t.named = true; } }); // 리더가 그대로면 정한 팀 이름 유지
   }
   S.phase = 2;
@@ -181,7 +177,10 @@ const submitJudge = ji => {
   const j = S.judges[ji];
   const b = R.submitBlock(S, ji, j); if (b) err(b);
   j.ranks = R.judgeSorted(j.scores, j.order); j.submitted = true;
-  if (S.judges.every(x => x.submitted)) makeTeams();
+  if (S.judges.every(x => x.submitted)) {
+    prepareTieOrder();
+    if (!R.cutoffTies(R.overallRanks(S), S.settings.extra).length) makeTeams();
+  }
 };
 const startDraw = () => { S.slots = Array(R.bracketSize(S.teams.length)).fill(null); S.dm = null; S.phase = 3; };
 const pickMatch = m => {
@@ -260,7 +259,7 @@ const setSettings = a => {
     js.forEach((j, i) => { if (S.judges[i].code !== j.code) S.judges[i].keys = []; S.judges[i].name = j.name; S.judges[i].code = j.code; }); // 코드를 바꾸면 그 저지의 입장 열쇠도 무효
   }
   S.settings = n;
-  if (S.phase === 1 && n.extra !== s.extra) S.judges.forEach(j => { j.submitted = false; j.ranks = null; j.tieOk = []; });
+  if (S.phase === 1 && n.extra !== s.extra) S.judges.forEach(j => { j.submitted = false; j.ranks = null; });
 };
 
 const autoStep = () => {
@@ -277,9 +276,12 @@ const autoStep = () => {
   if (p === 1) S.judges.forEach((j, ji) => {
     if (j.submitted) return;
     const s = S.settings; const steps = Math.round((s.scoreMax - s.scoreMin) / s.scoreStep);
-    group(ji).forEach(id => { if (j.scores[id] == null) j.scores[id] = s.scoreMin + Math.floor(rnd() * (steps + 1)) * s.scoreStep; });
-    const sorted = R.judgeSorted(j.scores, j.order);
-    R.tieRuns(sorted, j.scores, R.cutsFor(S, ji)).forEach(r => { if (!j.tieOk.includes(r.key)) j.tieOk.push(r.key); });
+    for (const id of group(ji)) {
+      if (j.scores[id] != null) continue;
+      j.scores[id] = s.scoreMin + Math.floor(rnd() * (steps + 1)) * s.scoreStep;
+      j.revisions[id] = (j.revisions[id] || 0) + 1;
+    }
+
     if (S.phase === 1) submitJudge(ji);
   });
   if (p === 2) S.teams.forEach((t, i) => { if (!t.named) { const v = [TNAMES[i], ...TNAMES, `${i + 1}팀`].find(n => n && !S.teams.some(x => x !== t && x.name === n)) || `${i + 1}팀`; t.name = v; t.named = true; } });
@@ -295,10 +297,18 @@ const autoStep = () => {
   if (p === 4) { const m = R.nextMatch(S); if (m) R.setWin(S, m.r, m.i, rnd() < 0.5 ? m.a : m.b); }
 };
 
-const go = d => {
+const go = (d, confirmedOrder) => {
+  if (confirmedOrder && S.phase !== 1) err('이미 순위 확정이 끝났습니다');
   if (d > 0) {
     if (S.phase === 0) { if (S.people.length < R.MIN_PEOPLE) err(`최소 ${R.MIN_PEOPLE}명이 있어야 합니다`); S.phase = 1; enterJudging(); return; }
-    if (S.phase === 1) { if (!S.judges.every(j => j.submitted)) err('두 저지가 모두 제출해야 합니다'); makeTeams(); return; }
+    if (S.phase === 1) {
+      if (!S.judges.every(j => j.submitted)) err('두 저지가 모두 제출해야 합니다');
+      prepareTieOrder();
+      const rows = R.overallRanks(S);
+      if (R.cutoffTies(rows, S.settings.extra).length && JSON.stringify(confirmedOrder) !== JSON.stringify(rows.map(r => r.id)))
+        err('관제에서 최신 동점 순서를 확인하고 확정하세요');
+      makeTeams(); return;
+    }
     if (S.phase === 2) { startDraw(); return; }
     if (S.phase === 3) { if (!R.drawDone(S)) err('모든 팀의 자리가 정해져야 합니다'); R.startFinals(S); S.phase = 4; return; }
     err('마지막 단계입니다');
@@ -306,7 +316,7 @@ const go = d => {
   if (S.phase === 0) err('첫 단계입니다');
   if (S.phase === 4) S.res = [];
   if (S.phase === 3) { S.slots = []; S.dm = null; }
-  if (S.phase === 2) { S.lastBuild = { key: buildKey(), teams: S.teams }; S.teams = []; }
+  if (S.phase === 2) { S.lastBuild = { key: S.tieOrder ? buildKey() : null, teams: S.teams }; S.teams = []; }
   S.phase--;
 };
 
@@ -336,29 +346,43 @@ const act = (a, ctx) => {
       const key = crypto.randomBytes(16).toString('hex'); const j = S.judges[k]; j.keys = (j.keys || []).concat(key).slice(-20);
       return { ji: k, key };
     }
-    case 'score': {
-      need(J); if (S.phase !== 1) err('지금은 채점할 수 없습니다'); if (J.submitted) err('이미 제출했습니다');
-      const id = +a.id; if (!group(ji).includes(id)) err('배정된 참가자가 아닙니다');
-      if (a.v == null) delete J.scores[id]; else { const v = +a.v; if (!R.validScore(v, S.settings)) err('점수 범위를 벗어났습니다'); J.scores[id] = v; }
-      return;
-    }
-    case 'scores': { // 여러 점수를 한 번에 (휴대폰에 쌓인 점수를 순서대로)
-      need(J); if (S.phase !== 1) err('지금은 채점할 수 없습니다'); if (J.submitted) err('이미 제출했습니다');
-      if (!Array.isArray(a.list) || a.list.length > 200) err('점수 형식이 맞지 않습니다');
-      const ids = group(ji);
-      const list = a.list.map(x => { const id = +(x && x[0]), v = x && x[1] != null ? +x[1] : null; if (!ids.includes(id)) err('배정된 참가자가 아닙니다'); if (v != null && !R.validScore(v, S.settings)) err('점수 범위를 벗어났습니다'); return [id, v]; });
-      list.forEach(([id, v]) => { if (v == null) delete J.scores[id]; else J.scores[id] = v; });
-      return;
+    case 'score': case 'scores': {
+      need(J);
+      if (a.eventId !== S.eventId) err('대회가 바뀌었습니다. 화면을 새로 열어 주세요');
+      if (S.phase !== 1 || J.submitted) err('현재 채점이 마감되었습니다');
+      const list = a.type === 'score' ? [[a.id, a.v, a.revision]] : a.list;
+      if (!Array.isArray(list) || list.length > 200) err('점수 형식이 맞지 않습니다');
+      const ids = new Set(group(ji)), revisions = {};
+      for (const item of list) {
+        if (!Array.isArray(item)) err('점수 형식이 맞지 않습니다');
+        const [id, value, expected] = item;
+        if (!ids.delete(id)) err('배정 또는 중복 참가자를 확인하세요');
+        if (value !== null && !R.validScore(value, S.settings)) err('점수 범위를 벗어났습니다');
+        if (!Number.isSafeInteger(expected) || expected < 0) err('화면을 새로 열고 다시 채점하세요');
+        const current = J.scores[id] ?? null, revision = J.revisions[id] || 0;
+        if (current !== value && revision !== expected)
+          throw new ScoreConflict(id, current, revision);
+        if (current !== value) {
+          if (value === null) delete J.scores[id]; else J.scores[id] = value;
+          J.revisions[id] = revision + 1;
+        }
+        revisions[id] = J.revisions[id] || 0;
+      }
+      return { revisions };
     }
     case 'tieMove': {
-      need(J); if (S.phase !== 1 || J.submitted) err('지금은 바꿀 수 없습니다');
-      const sorted = R.judgeSorted(J.scores, J.order); const k = sorted.indexOf(+a.id); const n = k + (a.dir < 0 ? -1 : 1);
-      if (k < 0 || n < 0 || n >= sorted.length || J.scores[sorted[k]] !== J.scores[sorted[n]]) return;
-      const x = J.order.indexOf(sorted[k]), y = J.order.indexOf(sorted[n]); [J.order[x], J.order[y]] = [J.order[y], J.order[x]];
+      need(admin);
+      if (S.phase !== 1 || !S.judges.every(j => j.submitted)) err('두 저지의 채점이 끝난 뒤 조정하세요');
+      prepareTieOrder();
+      const rows = R.overallRanks(S), at = rows.findIndex(r => r.id === a.id);
+      const other = rows.findIndex(r => r.id === a.other);
+      const run = R.cutoffTies(rows, S.settings.extra).find(r => r.s <= at && at <= r.e);
+      if (!run || Math.abs(at - other) !== 1 || other < run.s || other > run.e) err('같은 경계 점수의 이웃 참가자만 이동할 수 있습니다');
+      const i = S.tieOrder.indexOf(a.id), j = S.tieOrder.indexOf(a.other);
+      [S.tieOrder[i], S.tieOrder[j]] = [S.tieOrder[j], S.tieOrder[i]];
       return;
     }
-    case 'tieOk': { need(J); if (S.phase !== 1 || J.submitted) err('지금은 바꿀 수 없습니다'); if (!J.tieOk.includes(String(a.key))) J.tieOk.push(String(a.key)); return; }
-    case 'submit': need(J); if (S.phase !== 1 || J.submitted) err('지금은 제출할 수 없습니다'); submitJudge(ji); return;
+    case 'submit': need(J); if (a.eventId !== S.eventId) err('대회가 바뀌었습니다. 다시 확인하세요'); if (S.phase !== 1 || J.submitted) err('지금은 제출할 수 없습니다'); submitJudge(ji); return;
     case 'unsubmit': need(admin); if (S.phase !== 1) err('예선 심사 단계에서만 됩니다'); { const j = S.judges[+a.j]; if (!j) err('없는 저지입니다'); j.submitted = false; j.ranks = null; } return;
     case 'teamName': {
       const t = admin && a.team != null ? +a.team : (me ? teamOf(me.id) : -1);
@@ -388,7 +412,7 @@ const act = (a, ctx) => {
       r.st = a.type === 'recoverOk' ? 'ok' : 'no'; r.at = Date.now(); return;
     }
     case 'win': need(admin); if (S.phase !== 4) err('본선 중이 아닙니다'); if (!R.setWin(S, +a.r, +a.i, +a.team)) err('결과를 넣을 수 없는 경기입니다'); return;
-    case 'next': need(admin); go(1); backupSafe(`-${S.phase + 1}단계`); return; // 단계가 넘어갈 때마다 자동 백업
+    case 'next': need(admin); go(1, a.confirmedOrder); return; // 단계가 넘어갈 때마다 자동 백업
     case 'prev': need(admin); go(-1); return;
     case 'auto': need(admin); autoStep(); return;
     case 'reset': need(admin); backup(); S = fresh(S); return;
@@ -428,16 +452,16 @@ const view = c => {
   const used = new Set(S.people.map(p => p.sv).filter(v => v != null));
   const me = c.role === 'p' ? S.people.find(x => x.token === c.t) : null;
   const out = {
-    v: S.v, phase: S.phase, settings: { ...S.settings },
+    v: S.v, eventId: S.eventId, phase: S.phase, settings: { ...S.settings },
     roster: c.admin || (c.role === 'p' && !me && S.phase === 0) ? S.roster.map(({ grp, no, ht, ...r }) => (c.admin ? { ...r, grp, no, ht, used: used.has(r.i) } : { ...r, used: used.has(r.i) })) : [], // 명단은 관제와 등록 중인 휴대폰만
     people: S.people.map(({ token, at, rid, ...p }) => (c.admin ? { ...p, token } : p)),
     // 저지 순위(누가 A·B·C조인지)는 조 편성 공개 전에는 관제와 그 저지 본인에게만 보냄
     judges: S.judges.map((j, ji) => ({ name: j.name, title: j.title, line: j.line, img: j.img ? j.img.v : null, submitted: j.submitted, ranks: c.admin || c.ji === ji || S.phase >= 2 ? j.ranks : null, ...(c.role === 'p' ? {} : { n: Object.keys(j.scores).length }),
-      ...(c.admin || c.ji === ji ? { scores: j.scores, order: j.order, tieOk: j.tieOk } : {}), ...(c.admin ? { code: j.code } : {}) })),
+      ...(c.admin || c.ji === ji ? { scores: j.scores, revisions: j.revisions, order: j.order } : {}), ...(c.admin ? { code: j.code } : {}) })),
     teams: S.teams, slots: S.slots, dm: S.dm, res: S.res, lastNew: S.lastNew, flash: S.flash,
     pre: S.pre, show: S.show, end: c.admin || S.end.party.on ? S.end : { ...S.end, party: { on: false } }, // 뒤풀이는 공개 전까지 관제만
   };
-  if (c.admin) { out.hosts = hosts(); out.url = baseUrl(); out.lan = lanUrl(); out.port = PORT; out.tun = TUN ? { st: TUN.T.st, url: TUN.T.url, err: TUN.T.err } : null;
+  if (c.admin) { out.storageError = storageError; out.recovered = loaded.recovered; out.tieOrder = S.tieOrder || []; out.hosts = hosts(); out.url = baseUrl(); out.lan = lanUrl(); out.port = PORT; out.tun = TUN ? { st: TUN.T.st, url: TUN.T.url, err: TUN.T.err } : null;
     out.conn = { net: 0, lan: 0 }; for (const x of clients) if (x.via !== 'local') out.conn[x.via]++; /* 지금 연결된 휴대폰 (인터넷 · 와이파이) */ out.recover = S.recover.filter(r => r.st === 'wait').map(({ rk, ...r }) => r); }
   if (c.role === 'screen') out.url = baseUrl(); // 프로젝터 화면: QR용 주소만, 점수·코드·토큰 없음
   if (c.role === 'p') {
@@ -566,10 +590,14 @@ app.post('/api/action', (req, res) => {
   const snapshot = JSON.stringify(S);
   try {
     const out = act(a, ctx);
-    S.v++; save(); broadcast();
+    S.v++; save();
+    if (a.type === 'next') backupSafe(`-${S.phase + 1}단계`);
+    broadcast();
     res.json({ ok: true, ...(out || {}) });
   } catch (e) {
     S = JSON.parse(snapshot); // 실패한 요청은 상태를 되돌림
+    if (e instanceof ScoreConflict) return res.status(409).json({ error: e.message, conflict: e.conflict });
+    if (e instanceof StorageError) { broadcast(); return res.status(503).json({ error: e.message }); }
     if (e instanceof E) return res.status(400).json({ error: e.message });
     console.error(e); res.status(500).json({ error: '서버 오류: ' + e.message });
   }
@@ -597,13 +625,18 @@ app.post('/api/judgeImg', express.raw({ type: () => true, limit: '8mb' }), (req,
   const j = S.judges[+req.query.j], t = String(req.headers['content-type'] || '');
   if (!j) return res.status(400).json({ error: '없는 저지입니다' });
   if (!IMG[t] || !req.body || !req.body.length) return res.status(400).json({ error: 'PNG · GIF · JPG · WEBP 그림만 올릴 수 있습니다' });
-  try { fs.mkdirSync(DATA, { recursive: true }); fs.writeFileSync(path.join(DATA, `judge-${+req.query.j}.img`), req.body); }
-  catch (e) { return res.status(500).json({ error: '그림을 저장하지 못했습니다: ' + e.message }); }
-  j.img = { t, v: Date.now() }; S.v++; save(); broadcast(); res.json({ ok: true });
+  const previous = j.img;
+  const v = Date.now(), file = `judge-${+req.query.j}-${crypto.randomUUID()}.img`;
+  try {
+    writeAtomic(path.join(DATA, file), req.body);
+    j.img = { t, v, file }; S.v++;
+    try { save(); } catch (e) { j.img = previous; S.v--; throw e; }
+    broadcast(); res.json({ ok: true });
+  } catch (e) { broadcast(); res.status(503).json({ error: e.message }); }
 });
 app.get('/api/judgeImg/:j', (req, res) => {
   const j = S.judges[+req.params.j]; if (!j || !j.img) return res.status(404).end();
-  res.set('Cache-Control', 'public, max-age=31536000').type(j.img.t).sendFile(path.resolve(DATA, `judge-${+req.params.j}.img`), e => { if (e && !res.headersSent) res.status(404).end(); });
+  res.set('Cache-Control', 'public, max-age=31536000').type(j.img.t).sendFile(path.resolve(DATA, j.img.file ? path.basename(j.img.file) : `judge-${+req.params.j}.img`), e => { if (e && !res.headersSent) res.status(404).end(); });
 });
 
 app.get('/api/qr.svg', async (req, res) => {
@@ -636,6 +669,9 @@ const boot = async () => {
 };
 const listen = () => {
   const srv = require('http').createServer(app); srv.listen(PORT, () => {
+    if (needsInitialSave || needsTieOrder) {
+      try { save(); } catch (e) { srv.close(); return fail(e.message); }
+    }
     console.log(`\n  강남세션 X 서버 실행 중`);
     console.log(`  관제 (이 노트북):  http://localhost:${PORT}/admin`);
     console.log(`  와이파이 주소:     ${lanUrl()}/`);

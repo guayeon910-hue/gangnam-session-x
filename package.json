@@ -1,6 +1,6 @@
 {
   "name": "gangnam-session-x",
-  "version": "1.0.4",
+  "version": "1.0.5-rc.1",
   "description": "강남세션 X 대회 운영 시스템",
   "main": "server.js",
   "directories": {
@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "node server.js",
-    "test": "node --test test/rules.test.js",
+    "test": "node --test test/*.test.js",
     "sim": "node scripts/sim.js",
     "load": "node scripts/loadtest.js",
     "build:exe": "node scripts/build-exe.js"

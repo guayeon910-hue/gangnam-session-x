@@ -4,7 +4,7 @@ const R = require('../lib/rules');
 
 const ranksFor = N => {
   const ids = Array.from({ length: N }, (_, i) => i);
-  return [ids.filter(i => i % 2 === 0), ids.filter(i => i % 2 === 1)];
+  return ids.map(id => ({ id, j: id % 2, k: Math.floor(id / 2) }));
 };
 const sizes = teams => teams.map(t => t.m.length).sort().join('');
 
@@ -41,7 +41,7 @@ test('팀 편성(대회 방식): 리더마다 B·C에서 무작위 한 명씩', 
     const det = R.buildTeams(ranksFor(N), mode);
     for (let r = 0; r < 30; r++) {
       const teams = R.buildTeams(ranksFor(N), mode, rnd); const T = teams.length;
-      const pos = new Map(R.interleave(ranksFor(N)).map((x, k) => [x.id, k]));
+      const pos = new Map(ranksFor(N).map((x, k) => [x.id, k]));
       assert.strictEqual(T, det.length, `${N} ${mode} 팀 수`);
       assert.strictEqual(sizes(teams), sizes(det), `${N} ${mode} 팀 인원 분포`);
       assert.deepStrictEqual(teams.map(t => t.m[0]), det.map(t => t.m[0]), '리더·팀 순서는 리더 순위 순 그대로');
@@ -61,9 +61,19 @@ test('터널 주소 읽기: 발급 실패 문구의 api 주소를 받은 주소�
   assert.strictEqual(pickUrl('see https://api.trycloudflare.com/tunnel'), '');
 });
 
-test('저지별 A/B 경계', () => {
-  assert.deepStrictEqual(R.judgeCuts([24, 24], 16), [[8, 16], [8, 16]]);
-  assert.deepStrictEqual(R.judgeCuts([24, 23], 15), [[8, 15], [7, 15]]);
+test('전체 점수로 48명을 나누고 두 저지 사이의 경계 동점을 반영한다', () => {
+  const people = Array.from({ length: 48 }, (_, id) => ({ id, grp: id < 24 ? 0 : 1 }));
+  const judges = [{ scores: {} }, { scores: {} }];
+  for (const p of people) judges[p.grp].scores[p.id] = 100 - p.id;
+  const st = { people, judges, tieOrder: people.map(p => p.id).reverse() };
+  let rows = R.overallRanks(st);
+  assert.deepStrictEqual(R.buildTeams(rows, 'four').map(t => t.m[0]), people.slice(0, 16).map(p => p.id));
+  judges[1].scores[47] = 85;
+  rows = R.overallRanks(st);
+  assert.strictEqual(rows[15].id, 47);
+  assert.deepStrictEqual(R.cutoffTies(rows, 'four').map(r => r.key), ['15,47']);
+  st.tieOrder.reverse();
+  assert.strictEqual(R.overallRanks(st)[15].id, 15);
 });
 
 test('대진표 크기와 부전승', () => {

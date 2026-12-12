@@ -52,16 +52,18 @@ const ok = (cond, msg) => { if (!cond) throw new Error('확인 실패: ' + msg);
   await admin('next'); S = await state(); ok(S.phase === 1, '예선 심사 시작');
   for (const [ji, j] of S.judges.entries()) {
     const ids = S.people.filter(p => p.grp === ji).map(p => p.id);
-    for (const id of ids) await post({ type: 'score', c: j.code, id, v: 1 + Math.floor(rnd() * 10) });
-    await post({ type: 'score', c: j.code, id: ids[0], v: 10.3 }, true).then(() => ok(true, '단위에 안 맞는 점수 거부'));
-    S = await state(); const J = S.judges[ji];
-    const runs = R.tieRuns(R.judgeSorted(J.scores, J.order), J.scores, R.cutsFor(S, ji));
-    if (runs.length) { await post({ type: 'submit', c: j.code }, true); ok(true, `${j.name}: 경계 동점 ${runs.length}묶음 → 확정 전 제출 거부`); }
-    for (const r of runs) await post({ type: 'tieOk', c: j.code, key: r.key });
-    await post({ type: 'submit', c: j.code });
+    for (const id of ids) await post({ type: 'score', eventId: S.eventId, revision: 0, c: j.code, id, v: 1 + Math.floor(rnd() * 10) });
+    await post({ type: 'score', eventId: S.eventId, revision: 0, c: j.code, id: ids[0], v: 10.3 }, true).then(() => ok(true, '단위에 안 맞는 점수 거부'));
+    await post({ type: 'submit', eventId: S.eventId, c: j.code });
   }
   S = await state();
-  ok(S.phase === 2, '두 저지 제출 → 팀 편성 자동 공개');
+  if (S.phase === 1) {
+    const rows = R.overallRanks(S);
+    ok(R.cutoffTies(rows, mode).length > 0, '전체 순위 경계 동점 확인');
+    await admin('next', { confirmedOrder: rows.map(r => r.id) });
+    S = await state();
+  }
+  ok(S.phase === 2, '전체 순위 확정 → 팀 편성 공개');
   const plan = R.teamPlan(N, mode);
   ok(S.teams.length === plan.T, `팀 ${plan.T}개 (${S.teams.map(t => t.m.length).join('')})`);
   ok(S.teams.flatMap(t => t.m).length === N, '모든 참가자가 한 팀씩');
